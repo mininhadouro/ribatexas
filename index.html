@@ -1676,6 +1676,13 @@ function starsHud() {
   $('stars').innerHTML = h;
 }
 window.__wanted = wanted; window.__pcars = pcars; window.__tanks = tanks; window.__addHeat = addHeat;
+const errSeen = new Set();
+function reportErr(where, e) {
+  const msg = where + ': ' + (e && e.message || e); if (errSeen.has(msg)) return; errSeen.add(msg); console.error(where, e);
+  let d = $('errbox'); if (!d) { d = document.createElement('div'); d.id = 'errbox'; d.style.cssText = 'position:fixed;left:12px;top:110px;max-width:60vw;font:12px monospace;color:#fff;background:rgba(150,0,0,.8);padding:6px 8px;border-radius:6px;z-index:9;white-space:pre-wrap'; document.body.appendChild(d); }
+  d.textContent += 'Erro (' + msg + ')\n';
+}
+window.__car = car;
 function punch() {
   if (!onFoot || player.punchT > 0 || player.dead > 0) return;
   player.punchT = 0.65; player.punchDone = false;
@@ -1937,9 +1944,9 @@ function updateCamera(dt, first) {
     renderer.setAnimationLoop(now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (player.dead > 0) { player.dead -= dt; car.v *= 0.9; if (player.dead <= 0) respawnPlayer(); } else step(dt);
-      stepTraffic(dt); stepPeds(dt); stepWanted(dt); stepPCars(dt); stepTanks(dt); stepPlayerModel(dt); hud(dt);
+      for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPlayerModel, hud]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
       { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, height(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
-      updateCamera(dt, false); stepWeapons(dt);
+      updateCamera(dt, false); try { stepWeapons(dt); } catch (e) { reportErr('stepWeapons', e); }
       updateTiles(dt);
       $('speed').firstChild.textContent = Math.round(Math.abs(car.v) * 3.6) + ' ';
       streetT -= dt; if (streetT <= 0) { streetT = 0.5; $('street').textContent = nearestStreet(car.x, car.z); }
