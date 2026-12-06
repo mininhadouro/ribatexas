@@ -228,9 +228,9 @@ const detailTex = (() => {
 function applyDetail(mat, strength, grade) {
   mat.onBeforeCompile = sh => {
     sh.uniforms.tDetail = { value: detailTex };
-    if (grade) { sh.uniforms.tGrass = { value: phTex('aerial_grass_rock', [128, 0.9]) }; sh.uniforms.tDirt = { value: phTex('dry_ground_01', [128, 0.9]) }; }
+    if (grade) { sh.uniforms.tGrass = { value: phTex('aerial_grass_rock', [128, 0.9]) }; sh.uniforms.tDirt = { value: phTex('dry_ground_01', [128, 0.55]) }; }
     sh.vertexShader = 'varying vec2 vDW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vDW = position.xz;');
-    sh.fragmentShader = 'varying vec2 vDW;\nuniform sampler2D tDetail;\n' + (grade ? 'uniform sampler2D tGrass;\nuniform sampler2D tDirt;\n' : '') + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n float dd = texture2D(tDetail, vDW / 5.0).r * 2.0 * (0.6 + 0.8 * texture2D(tDetail, vDW / 23.0).r); diffuseColor.rgb *= mix(1.0, dd, ' + strength.toFixed(2) + ');' + (grade ? '\n vec3 oc = diffuseColor.rgb; float lu = dot(oc, vec3(0.299, 0.587, 0.114)); float veg = smoothstep(-0.01, 0.05, oc.g - oc.r); float tn = 0.55 + lu * 1.1; vec3 grs = vec3(0.40, 0.54, 0.22) * (texture2D(tGrass, vDW / 2.6).r * 2.0) * (0.75 + 0.5 * texture2D(tGrass, vDW / 11.0).r) * tn; vec3 drt = mix(vec3(0.62, 0.52, 0.38), vec3(0.55, 0.53, 0.50), smoothstep(0.0, 0.05, oc.b - oc.r + 0.02)) * (texture2D(tDirt, vDW / 2.2).r * 2.0) * tn; vec3 sol = mix(drt, grs, veg); diffuseColor.rgb = mix(oc * 0.9, sol, 0.7); float gr = texture2D(tDetail, vDW / 1.4).r * 2.0; diffuseColor.rgb *= mix(1.0, gr, 0.25);' : ''));
+    sh.fragmentShader = 'varying vec2 vDW;\nuniform sampler2D tDetail;\n' + (grade ? 'uniform sampler2D tGrass;\nuniform sampler2D tDirt;\n' : '') + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n float dd = texture2D(tDetail, vDW / 5.0).r * 2.0 * (0.6 + 0.8 * texture2D(tDetail, vDW / 23.0).r); diffuseColor.rgb *= mix(1.0, dd, ' + strength.toFixed(2) + ');' + (grade ? '\n vec3 oc = diffuseColor.rgb; float lu = dot(oc, vec3(0.299, 0.587, 0.114)); float veg = smoothstep(-0.01, 0.05, oc.g - oc.r); float tn = 0.55 + lu * 1.1; vec3 grs = vec3(0.40, 0.54, 0.22) * (texture2D(tGrass, vDW / 2.6).r * 2.0) * (0.75 + 0.5 * texture2D(tGrass, vDW / 11.0).r) * tn; vec3 drt = mix(vec3(0.62, 0.52, 0.38), vec3(0.55, 0.53, 0.50), smoothstep(0.0, 0.05, oc.b - oc.r + 0.02)) * (texture2D(tDirt, vDW / 1.4).r * 2.0) * tn; vec3 sol = mix(drt, grs, veg); diffuseColor.rgb = mix(oc * 0.9, sol, 0.7); float gr = texture2D(tDetail, vDW / 1.4).r * 2.0; diffuseColor.rgb *= mix(1.0, gr, 0.25);' : ''));
   };
   mat.customProgramCacheKey = () => 'detail' + strength.toFixed(2) + (grade ? 'g' : '');
 }
@@ -398,7 +398,7 @@ const phCache = {};
 function phTex(name, grey) {
   const key = name + (grey ? grey.join() : '');
   if (phCache[key]) return phCache[key];
-  const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
+  const N = 1024, c = document.createElement('canvas'); c.width = c.height = N;
   const g = c.getContext('2d'); g.fillStyle = grey ? 'rgb(' + grey[0] + ',' + grey[0] + ',' + grey[0] + ')' : '#8a8f60'; g.fillRect(0, 0, N, N);
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const im = new Image(); im.crossOrigin = 'anonymous';
@@ -423,7 +423,7 @@ function planarUV(g, s) {
 const COVER_TEX = {
   grass: ['aerial_grass_rock', null, 0xc4d890, 4], pitch: ['aerial_grass_rock', null, 0x9fd08a, 4], playground: ['dry_ground_01', [190, 0.8], 0xd9a58a, 3],
   cemetery: ['dry_ground_01', [200, 0.8], 0xc9cfa8, 4], scrub: ['aerial_grass_rock', null, 0xb9b070, 4], sand: ['coast_sand_01', null, 0xffffff, 4],
-  parking: ['clean_asphalt', [170, 0.9], 0xdddddd, 5], plaza: ['cobblestone_color', null, 0xffffff, 3] };
+  parking: ['clean_asphalt', [170, 1.4], 0xdddddd, 2.5], plaza: ['cobblestone_color', null, 0xffffff, 1.0] };
 const covers = [], paths = [], crossings = [];
 function coverKind(t) {
   if (/^(pitch|sports_centre|stadium|track)$/.test(t.leisure || '')) return 'pitch';
@@ -484,7 +484,7 @@ function buildGround() {
   if (pp.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3));
     const nn = new Float32Array(pp.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
-    planarUV(g, 2); const m = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', null), color: 0xf2efe6, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 }); applyDetail(m, 0.3); scene.add(new THREE.Mesh(g, m));
+    planarUV(g, 1.0); const m = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', null), color: 0xf2efe6, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 }); applyDetail(m, 0.3); scene.add(new THREE.Mesh(g, m));
   }
   // passadeiras (zebras) nos nós highway=crossing do OSM
   const zp = [], done = [];
@@ -573,7 +573,7 @@ function build(data) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     const nn = new Float32Array(pos.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1;
     g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
-    { planarUV(g, 5); const rm = new THREE.MeshLambertMaterial({ map: phTex('clean_asphalt', [150, 0.9]), color: new THREE.Color(colors[rank]).multiplyScalar(1.75), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); applyDetail(rm, 0.45); scene.add(new THREE.Mesh(g, rm)); }
+    { planarUV(g, 2.5); const rm = new THREE.MeshLambertMaterial({ map: phTex('clean_asphalt', [150, 1.6]), color: new THREE.Color(colors[rank]).multiplyScalar(1.75), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); applyDetail(rm, 0.45); scene.add(new THREE.Mesh(g, rm)); }
   });
 
   // marcações: linha de eixo tracejada, fora dos cruzamentos
@@ -653,7 +653,7 @@ function build(data) {
     if (sp.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); g.computeVertexNormals();
-      planarUV(g, 1.6); const sm = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', [215, 0.7]), color: 0xf4f0e6, side: THREE.DoubleSide }); applyDetail(sm, 0.3);
+      planarUV(g, 0.85); const sm = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', [215, 0.8]), color: 0xf4f0e6, side: THREE.DoubleSide }); applyDetail(sm, 0.3);
       scene.add(new THREE.Mesh(g, sm));
     }
   }
@@ -1807,7 +1807,7 @@ function initCarAudio() {
   [snd.o1, snd.o2, snd.o3, snd.n, snd.s, snd.so, snd.h1, snd.h2].forEach(o => o.start());
   // vozes 3D: motores dos carros à volta e sirenes das viaturas
   snd.eng = []; for (let i = 0; i < 6; i++) {
-    const o = A.createOscillator(); o.setPeriodicWave(W); const f = A.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; const g = A.createGain(); g.gain.value = 0; const p = mkPanner(A);
+    const o = A.createOscillator(); o.setPeriodicWave(W); const f = A.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; const g = A.createGain(); g.gain.value = 0; const p = mkPanner(A); p.refDistance = 5; p.rolloffFactor = 1.6;
     o.connect(f).connect(g).connect(p).connect(snd.master); o.start(); snd.eng.push({ o, f, g, p, tgt: null });
   }
   snd.sir = []; for (let i = 0; i < 3; i++) {
@@ -1840,7 +1840,7 @@ function stepAudio(dt) {
   const f = rpm / 30;
   set(snd.o1.frequency, f, 0.05); set(snd.o2.frequency, f * 1.006, 0.05); set(snd.o3.frequency, f / 2, 0.05);
   set(snd.lp.frequency, (tk ? 160 : 220) + rpm * (0.05 + thr * 0.07));
-  set(snd.eg.gain, inCar ? (tk ? 0.22 : 0.09) + thr * 0.06 + sp * 0.001 : 0);
+  set(snd.eg.gain, inCar ? (tk ? 0.16 : 0.06) + thr * 0.04 + sp * 0.0008 : 0);
   set(snd.ng.gain, inCar ? Math.min(0.25, sp * 0.008) + (tk ? 0.2 : 0) : 0);
   set(snd.nf.frequency, tk ? 110 : 150 + sp * 5);
   const slip = inCar && !tk ? (down('Space') ? Math.min(1, sp / 12) : Math.max(0, Math.abs(car.steer) * sp / 14 - 0.35)) : 0;
@@ -1862,7 +1862,7 @@ function stepAudio(dt) {
     setPos(v.p, c.x, height(c.x, c.z) + 0.8, c.z);
     const r = isT ? 700 + s * 120 : 900 + (s % 8) / 8 * 2600 + Math.min(4, Math.floor(s / 8)) * 300;
     set(v.o.frequency, r / 30, 0.1); set(v.f.frequency, (isT ? 180 : 260) + r * 0.08, 0.1);
-    set(v.g.gain, (isT ? 0.55 : v.kind === 1 ? 0.3 : 0.18) * (0.45 + Math.min(1, s / 12) * 0.55), 0.15);
+    set(v.g.gain, (isT ? 0.3 : v.kind === 1 ? 0.1 : 0.05) * (0.45 + Math.min(1, s / 12) * 0.55), 0.15);
   }
   // sirenes: viaturas em perseguição, até 110 m, com efeito Doppler
   const pc = pcars.filter(c => c.on).map(c => [Math.hypot(c.x - car.x, c.z - car.z), c]).filter(a => a[0] < 110).sort((a, b) => a[0] - b[0]).slice(0, snd.sir.length).map(a => a[1]);
