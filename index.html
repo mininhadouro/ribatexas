@@ -1517,13 +1517,14 @@ function buildRG() {
   const cell = 6, grid = new Map(), key = (x, z) => x + ',' + z;
   nodes.forEach((n, i) => { const k = key(Math.floor(n[0] / cell), Math.floor(n[1] / cell)); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
   nodes.forEach((n, i) => { const cx = Math.floor(n[0] / cell), cz = Math.floor(n[1] / cell); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const L = grid.get(key(cx + a, cz + b)); if (!L) continue; for (const j of L) if (j !== i && Math.hypot(nodes[j][0] - n[0], nodes[j][1] - n[1]) < 5 && !adj[i].includes(j)) adj[i].push(j); } });
-  RG = { nodes, adj, dist: new Float32Array(nodes.length).fill(1e9) };
+  RG = { nodes, adj, dist: new Float64Array(nodes.length).fill(1e9) };
 }
 function nearestNode(x, z) { let s = 0, bd = 1e18; const N = RG.nodes; for (let i = 0; i < N.length; i++) { const d = (N[i][0] - x) ** 2 + (N[i][1] - z) ** 2; if (d < bd) { bd = d; s = i; } } return s; }
 function updateFlow() {
   const R = RG, s = nearestNode(car.x, car.z); R.dist.fill(1e9); R.dist[s] = 0;
   const h = [[0, s]];
-  while (h.length) {
+  let guard = 0;
+  while (h.length && guard++ < 300000) {
     let top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { let l = 2 * i + 1, r = l + 1, m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[i], h[m]] = [h[m], h[i]]; i = m; } }
     const [d, u] = top; if (d > R.dist[u]) continue;
     for (const v of R.adj[u]) { const nd = d + Math.hypot(R.nodes[v][0] - R.nodes[u][0], R.nodes[v][1] - R.nodes[u][1]); if (nd < R.dist[v]) { R.dist[v] = nd; h.push([nd, v]); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } } }
