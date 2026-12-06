@@ -35,7 +35,7 @@
 <div id="xhair" style="position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;display:none;z-index:6;pointer-events:none;background:linear-gradient(#fff,#fff) center/2px 100% no-repeat,linear-gradient(#fff,#fff) center/100% 2px no-repeat;opacity:.9;filter:drop-shadow(0 0 1px #000)"></div>
 <div id="scope" style="position:fixed;inset:0;display:none;z-index:6;pointer-events:none;background:radial-gradient(circle at center,transparent 0,transparent 38vmin,#000 38.5vmin),linear-gradient(#000,#000) center/1px 100% no-repeat,linear-gradient(#000,#000) center/100% 1px no-repeat"></div>
 <div id="weap" style="position:fixed;right:22px;bottom:90px;font:600 14px system-ui;color:#fff;text-shadow:0 1px 3px #000;z-index:5"></div>
-<div id="stars" style="position:fixed;top:14px;left:50%;transform:translateX(-50%);font:700 30px system-ui;letter-spacing:6px;text-shadow:0 2px 4px #000;z-index:5;pointer-events:none"></div>
+<div id="stars" style="position:fixed;top:64px;left:50%;transform:translateX(-50%);font:700 30px system-ui;letter-spacing:6px;text-shadow:0 2px 4px #000;z-index:5;pointer-events:none"></div>
 <div id="dead" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;font:800 64px system-ui;color:#efe6d6;background:rgba(80,0,0,.45);letter-spacing:4px;z-index:7;pointer-events:none">MORRESTE</div>
 <div id="street"></div>
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★)</div>
@@ -1550,7 +1550,7 @@ function driveChase(c, dt, vmax, turn, stopD) {
   }
   const dh = ((best - c.h + Math.PI * 3) % (Math.PI * 2)) - Math.PI, lim = turn * dt * (Math.abs(c.v) > 1 ? 1 : 0.4);
   c.h += Math.max(-lim, Math.min(lim, dh));
-  c.v += ((d > stopD ? (ok ? vmax : vmax * 0.35) : 0) - c.v) * Math.min(1, dt * 1.6);
+  c.v += (Math.min(ok ? vmax : vmax * 0.35, Math.max(0, (d - stopD) * 1.5)) - c.v) * Math.min(1, dt * 1.6);
   const nx = c.x + Math.sin(c.h) * c.v * dt, nz = c.z + Math.cos(c.h) * c.v * dt;
   if (hitsBuilding(nx, nz) || hitsBuilding(c.x + Math.sin(c.h) * (c.v * dt + 2.5), c.z + Math.cos(c.h) * (c.v * dt + 2.5))) { c.v *= 0.2; c.stuck += dt; c.h += dt * 1.4; }
   else { c.x = nx; c.z = nz; c.stuck = Math.max(0, c.stuck - dt); }
@@ -1564,13 +1564,14 @@ function stepPCars(dt) {
     c.hitT -= dt;
     c.l1.material.color.setHex(f ? 0xff2020 : 0x3a0000); c.l2.material.color.setHex(f ? 0x00103a : 0x2060ff);
     const d = driveChase(c, dt, 22, 2.2, 14), dx = car.x - c.x, dz = car.z - c.z;
+    for (const o of pcars) if (o !== c && o.on) { const ox = c.x - o.x, oz = c.z - o.z, od = Math.hypot(ox, oz); if (od < 5 && od > 0.01) { c.x += ox / od * (5 - od) * 0.5; c.z += oz / od * (5 - od) * 0.5; } }
     if (wanted.stars === 0) { if (d > 50) retireVeh(c); else c.v *= 0.97; continue; }
     if (c.stuck > 3 || d > 230) { if (!roadSpawn(c, 80, 140)) retireVeh(c); continue; }
     if (d < 16 && c.v < 3) {
       c.dropT -= dt;
       if (c.dropT <= 0) {
         c.dropT = 7; let alive = 0; for (const p of peds) if (p.cop && !p.mil && !p.gone && p.state !== 'dead') alive++;
-        for (let k = 0; k < 2 && alive < WANT[wanted.stars][0] + 2; k++) { const p = peds.find(q => q.cop && !q.mil && q.gone); if (!p) break; placeCop(p, c.x + Math.cos(c.h) * (2.4 + k), c.z - Math.sin(c.h) * (2.4 + k)); alive++; }
+        for (let k = 0; k < 2 && alive < WANT[wanted.stars][0] + 2; k++) { const p = peds.find(q => q.cop && !q.mil && q.gone); if (!p) break; placeCop(p, c.x + Math.cos(c.h) * (2.4 + k * 1.5) + (Math.random() - 0.5) * 2, c.z - Math.sin(c.h) * (2.4 + k * 1.5) + (Math.random() - 0.5) * 2); alive++; }
       }
     }
     if (!onFoot && d < 3.2) {
@@ -1600,7 +1601,7 @@ function stepTanks(dt) {
       if (!hit) end.add(new THREE.Vector3((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14));
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mz, end]), tracerMat); scene.add(line); fx.push({ o: line, t: 0.12 });
       explode(end.x, end.y, end.z, true);
-      if (hit) hurt(40); else if (Math.hypot(end.x - car.x, end.z - car.z) < 6) hurt(12);
+      if (hit) hurt(32); else if (Math.hypot(end.x - car.x, end.z - car.z) < 6) hurt(12);
     }
     if (d < 4.2 && c.hitT <= 0) { if (onFoot) hurt(100); else { hurt(25); car.v *= 0.5; c.hitT = 1.5; const k = (4.2 - d) / (d || 1); car.x += dx * k; car.z += dz * k; } }
   }
