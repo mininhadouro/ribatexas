@@ -192,13 +192,13 @@ const detailTex = (() => {
   im2.src = 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirt_aerial_02/dirt_aerial_02_diff_1k.jpg';
   return t;
 })();
-function applyDetail(mat, strength) {
+function applyDetail(mat, strength, grade) {
   mat.onBeforeCompile = sh => {
     sh.uniforms.tDetail = { value: detailTex };
     sh.vertexShader = 'varying vec2 vDW;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vDW = position.xz;');
-    sh.fragmentShader = 'varying vec2 vDW;\nuniform sampler2D tDetail;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n float dd = texture2D(tDetail, vDW / 5.0).r * 2.0 * (0.6 + 0.8 * texture2D(tDetail, vDW / 23.0).r); diffuseColor.rgb *= mix(1.0, dd, ' + strength.toFixed(2) + ');');
+    sh.fragmentShader = 'varying vec2 vDW;\nuniform sampler2D tDetail;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n float dd = texture2D(tDetail, vDW / 5.0).r * 2.0 * (0.6 + 0.8 * texture2D(tDetail, vDW / 23.0).r); diffuseColor.rgb *= mix(1.0, dd, ' + strength.toFixed(2) + ');' + (grade ? '\n float lu = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); diffuseColor.rgb = mix(vec3(lu), diffuseColor.rgb, 0.6); diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.78)); diffuseColor.g = max(diffuseColor.g, min(diffuseColor.r, diffuseColor.b) * 1.04); float gr = texture2D(tDetail, vDW / 1.4).r * 2.0; diffuseColor.rgb *= mix(1.0, gr, 0.4);' : ''));
   };
-  mat.customProgramCacheKey = () => 'detail' + strength.toFixed(2);
+  mat.customProgramCacheKey = () => 'detail' + strength.toFixed(2) + (grade ? 'g' : '');
 }
 const groundMat = new THREE.MeshLambertMaterial({ color: 0x8aa062 });
 applyDetail(groundMat, 0.9);
@@ -258,8 +258,8 @@ function loadTile(i, j) {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
     const m = new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    m.color.setScalar(1.4);
-    applyDetail(m, 0.9);
+    m.color.setScalar(1.25);
+    applyDetail(m, 0.9, true);
     t.mesh = new THREE.Mesh(g, m); t.tex = tex; t.state = 'ready'; scene.add(t.mesh);
   }, undefined, () => { tileBusy--; t.state = 'failed'; t.at = performance.now(); });
 }
@@ -595,7 +595,7 @@ function build(data) {
     if (sp.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); g.computeVertexNormals();
-      planarUV(g, 2.5); const sm = new THREE.MeshLambertMaterial({ map: phTex('concrete_pavement_02', [205, 0.8]), color: 0xe9e4d8, side: THREE.DoubleSide }); applyDetail(sm, 0.4);
+      planarUV(g, 1.6); const sm = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', [215, 0.7]), color: 0xf4f0e6, side: THREE.DoubleSide }); applyDetail(sm, 0.3);
       scene.add(new THREE.Mesh(g, sm));
     }
   }
@@ -756,8 +756,11 @@ function build(data) {
     const keep = buildings.filter(b => {
       let cx = 0, cz = 0; for (const [x, z] of b.pts) { cx += x; cz += z; } cx /= b.pts.length; cz /= b.pts.length;
       if (dRoad(cx, cz) < 1.0) return false;
-      let bad = 0; for (const [x, z] of b.pts) if (dRoad(x, z) < -0.3) bad++;
-      return bad < Math.max(1, Math.ceil(b.pts.length * 0.2));
+      const sp = [[cx, cz]], P = b.pts, n = P.length;
+      for (let i = 0; i < n; i++) { const [ax, az] = P[i], [bx, bz] = P[(i + 1) % n], L = Math.hypot(bx - ax, bz - az), m = Math.max(1, Math.ceil(L / 1.5)); for (let k = 0; k < m; k++) sp.push([ax + (bx - ax) * k / m, az + (bz - az) * k / m]); }
+      for (let x = b.minx + 1; x < b.maxx; x += 2) for (let z = b.minz + 1; z < b.maxz; z += 2) if (inPoly(x, z, P)) sp.push([x, z]);
+      let bad = 0; for (const [x, z] of sp) if (dRoad(x, z) < -0.4) bad++;
+      return bad < 2 && bad / sp.length < 0.04;
     });
     console.log('edificios', buildings.length, '->', keep.length);
     buildings.length = 0; for (const b of keep) buildings.push(b);
