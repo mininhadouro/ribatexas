@@ -974,7 +974,7 @@ const carMesh = new THREE.Group();
   scene.add(carMesh);
 }
 const car = { x: 0, z: 0, h: 0, v: 0, steer: 0, y: 0, pitch: 0 };
-let startPose = { x: 0, z: 0, h: 0 };
+let startPose = { x: 0, z: 0, h: 0 }, topCam = 0;
 function findStart() {
   let best = null, bd = 1e9;
   const [sx, sz] = proj(39.1597, -8.7936);
@@ -1044,6 +1044,7 @@ function updateCamera(dt, first) {
   camera.position.copy(camPos);
   camLook.set(car.x + Math.sin(car.h) * 4, car.y + 1.2, car.z + Math.cos(car.h) * 4);
   camera.lookAt(camLook);
+  if (topCam) { camera.position.set(car.x, car.y + topCam, car.z + 0.01); camera.lookAt(car.x, car.y, car.z); }
 }
 
 // ---------- arranque ----------
@@ -1055,7 +1056,11 @@ function updateCamera(dt, first) {
     if (ovt && ovt.length) data.elements = data.elements.concat(ovt);
     buildTerrain(); build(data);
     if (!roads.length) throw new Error('sem estradas nos dados');
-    buildMinimap(); buildTrees(); findStart(); updateCamera(0, true);
+    buildMinimap(); buildTrees(); findStart();
+    window.__tp = (lat, lon, deg) => { const [x, z] = proj(lat, lon); Object.assign(car, { x, z, h: (deg || 0) * Math.PI / 180, v: 0, steer: 0 }); car.y = height(x, z); updateCamera(0, true); };
+    window.__top = alt => { topCam = alt || 0; scene.fog.far = topCam ? 5000 : 900; scene.fog.near = topCam ? 4000 : 250; };
+    { const qp = new URLSearchParams(location.search), at = qp.get('at'); if (at) { const [a, b, c] = at.split(',').map(Number); window.__tp(a, b, c || 0); startPose = { x: car.x, z: car.z, h: car.h }; } if (qp.get('top')) window.__top(+qp.get('top')); }
+    updateCamera(0, true);
     $('load').style.display = 'none';
     let last = performance.now();
     renderer.setAnimationLoop(now => {
