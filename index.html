@@ -752,7 +752,7 @@ function build(data) {
   };
   {
     const G = 20, rg = new Map();
-    for (const r of roads) { const hw = r.w / 2; for (const [x, z] of densify(r.pts, 2.5)) { const k = Math.floor(x / G) + ',' + Math.floor(z / G); (rg.get(k) || rg.set(k, []).get(k)).push([x, z, hw]); } }
+    for (const r of roads) { const hw = r.w / 2 * 0.72; for (const [x, z] of densify(r.pts, 2.5)) { const k = Math.floor(x / G) + ',' + Math.floor(z / G); (rg.get(k) || rg.set(k, []).get(k)).push([x, z, hw]); } }
     const dRoad = (x, z) => { let best = 1e9; const cx = Math.floor(x / G), cz = Math.floor(z / G); for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) { const l = rg.get((cx + a) + ',' + (cz + c)); if (l) for (const q of l) { const d = Math.hypot(q[0] - x, q[1] - z) - q[2]; if (d < best) best = d; } } return best; };
     const keep = buildings.filter(b => {
       let cx = 0, cz = 0; for (const [x, z] of b.pts) { cx += x; cz += z; } cx /= b.pts.length; cz /= b.pts.length;
@@ -760,10 +760,10 @@ function build(data) {
       const sp = [[cx, cz]], P = b.pts, n = P.length;
       for (let i = 0; i < n; i++) { const [ax, az] = P[i], [bx, bz] = P[(i + 1) % n], L = Math.hypot(bx - ax, bz - az), m = Math.max(1, Math.ceil(L / 1.5)); for (let k = 0; k < m; k++) sp.push([ax + (bx - ax) * k / m, az + (bz - az) * k / m]); }
       for (let x = b.minx + 1; x < b.maxx; x += 2) for (let z = b.minz + 1; z < b.maxz; z += 2) if (inPoly(x, z, P)) sp.push([x, z]);
-      let bad = 0; for (const [x, z] of sp) if (dRoad(x, z) < -0.4) bad++;
-      return bad < 2 && bad / sp.length < 0.04;
+      let bad = 0; for (const [x, z] of sp) if (dRoad(x, z) < -0.3) bad++;
+      return bad < 3 || bad / sp.length < 0.07;
     });
-    console.log('edificios', buildings.length, '->', keep.length);
+    console.log('edificios', buildings.length, '->', keep.length); window.__stats = { antes: buildings.length, depois: keep.length, estradas: roads.length };
     buildings.length = 0; for (const b of keep) buildings.push(b);
   }
   let nb = 0;
