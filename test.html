@@ -1625,8 +1625,7 @@ function stepPCars(dt) {
 }
 function explode(x, y, z, big) {
   const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.set(x, y, z); fl.scale.setScalar(big ? 7 : 3); scene.add(fl); fx.push({ o: fl, t: 0.3 });
-  bang(1);
-  for (const p of peds) if (!p.cop && p.state !== 'dead' && Math.hypot(p.x - x, p.z - z) < 5) kill(p, true);
+  blast(x, z, false, false);
 }
 function stepTanks(dt) {
   for (const c of tanks) {
@@ -1768,10 +1767,8 @@ function fireCannon() {
   }
   const gy = height(ex, ez), mz = new THREE.Vector3(car.x + fx * 3.4, car.y + 2.7, car.z + fz * 3.4), end = new THREE.Vector3(ex, gy + 1, ez);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mz, end]), tracerMat); scene.add(line); fxList().push({ o: line, t: 0.12 });
-  const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.copy(end); fl.scale.setScalar(8); scene.add(fl); fxList().push({ o: fl, t: 0.35 });
-  bang(1);
-  for (const p of peds) if (!p.gone && p.state !== 'dead' && Math.hypot(p.x - ex, p.z - ez) < 6) kill(p);
-  for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - ex, c.z - ez) < 6) { retireVeh(c); addHeat(1.5); }
+  const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.copy(end); fl.scale.setScalar(14); scene.add(fl); fxList().push({ o: fl, t: 0.35 });
+  bang(0.5); blast(ex, ez, true, true);
   noise(ex, ez, 40);
 }
 function fxList() { return fx; }
@@ -1825,6 +1822,25 @@ function stepAudio(dt) {
 }
 addEventListener('keydown', e => { if (e.code !== 'KeyH' || menuOpen) return; if (!onFoot && player.veh === 'police') { if (!e.repeat) playerSiren = !playerSiren; } else horn = true; });
 addEventListener('keyup', e => { if (e.code === 'KeyH') horn = false; });
+function boomSnd(x, z) {
+  if (!audioCtx || !snd.ready) return;
+  const A = audioCtx, t = A.currentTime, d = Math.hypot(x - car.x, z - car.z), vol = Math.min(1.2, 1.4 / (1 + d / 25));
+  const o = A.createOscillator(), og = A.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8);
+  og.gain.setValueAtTime(vol, t); og.gain.exponentialRampToValueAtTime(0.001, t + 1.0); o.connect(og).connect(snd.master); o.start(t); o.stop(t + 1.05);
+  const n = A.createBufferSource(), f = A.createBiquadFilter(), ng = A.createGain(); n.buffer = noiseBuf(1.8); f.type = 'lowpass'; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(160, t + 1.5);
+  ng.gain.setValueAtTime(vol * 0.9, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 1.7); n.connect(f).connect(ng).connect(snd.master); n.start(t); n.stop(t + 1.8);
+}
+function blast(x, z, byPlayer, hurtPlayer) {
+  boomSnd(x, z);
+  for (const p of peds) {
+    if (p.gone || p.state === 'dead' || (!byPlayer && p.cop)) continue;
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < 6) kill(p, !byPlayer);
+    else if (d < 10) { p.hp -= (10 - d) * 1.5; if (p.hp <= 0) kill(p, !byPlayer); else if (p.cop) makeHostile(p); else flee(p); }
+  }
+  if (byPlayer) for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - x, c.z - z) < 8) { retireVeh(c); addHeat(1.5); }
+  if (hurtPlayer) { const dp = Math.hypot(car.x - x, car.z - z); if (dp < 10) hurt((10 - dp) * (onFoot ? 9 : 4)); }
+}
 const errSeen = new Set();
 function reportErr(where, e) {
   const msg = where + ': ' + (e && e.message || e); if (errSeen.has(msg)) return; errSeen.add(msg); console.error(where, e);
@@ -2035,7 +2051,7 @@ function buildMenu() {
     + '<table style="border-collapse:collapse;width:100%">'
     + sec('Condução') + row('W / ↑', 'acelerar') + row('S / ↓', 'travar e marcha atrás') + row('A D / ← →', 'virar') + row('Espaço', 'travão de mão') + row('F', 'sair do carro, entrar ou roubar outro (carros, viaturas da polícia, tanques)') + row('H', 'buzina (na viatura da polícia liga e desliga a sirene)')
     + sec('A pé') + row('W A S D', 'andar') + row('Shift', 'correr') + row('1 2 3 4 / roda', 'punhos, pistola, rifle de assalto, sniper') + row('Clique esquerdo', 'disparar (com punhos: soco, também Q)') + row('Botão direito', 'apontar (com a sniper abre a mira)') + row('R', 'recarregar a arma')
-    + sec('Tanque') + row('Clique / E', 'disparar o canhão')
+    + sec('Tanque') + row('Clique / E', 'disparar o canhão (explosão de 10 m: mata até 6 m, fere até 10 m)')
     + sec('Câmara') + row('Rato', 'clica no jogo e move o rato para rodar a câmara (ou arrasta com o botão direito); com arma na mão, o rato aponta')
     + sec('Outros') + row('P', 'mudar de personagem') + row('ESC', 'abrir e fechar este menu')
     + sec('Regras') + row('★', 'matar atrai a polícia; a partir de 4 estrelas chegam militares e tanques') + row('Vinho', 'copo +15% vida, garrafa +50%, bag in box enche a vida')
