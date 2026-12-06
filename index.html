@@ -392,7 +392,7 @@ function build(data) {
           let fl;
           if (ar < 30) fl = 1;
           else if (ar > 800) fl = r < 0.7 ? 1 : 2;
-          else if (dc < 500) fl = 2 + Math.floor(r * 4);
+          else if (dc < 500) fl = 3 + Math.floor(r * 4);
           else if (dc < 1000) fl = 1 + Math.floor(r * 3);
           else fl = 1 + Math.floor(r * 2);
           h = fl * 3.2 + 0.8; if (ar > 800) h = Math.max(h, 6.5);
@@ -539,8 +539,8 @@ function build(data) {
   })();
   const wallMat = new THREE.MeshLambertMaterial({ map: facade, vertexColors: true, side: THREE.DoubleSide });
   const roofMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  const tints = [0xf4efe6, 0xf0e6d2, 0xf3f0ea, 0xf3f0ea, 0xe9dcc3, 0xe8e4dc, 0xeaa595, 0xe9c96a, 0xdfeaf0, 0xf0d0b0, 0xd9b99b].map(c => new THREE.Color(c));
-  const terracotta = [0xb8553b, 0xa84b34, 0xc2634a, 0x9c4a38].map(c => new THREE.Color(c));
+  const tints = [0xf5f2ec, 0xf5f2ec, 0xf5f2ec, 0xf1ebdf, 0xf1ebdf, 0xece3d0, 0xe9dcc3, 0xf0e0b8, 0xe6c7b0, 0xdfe6ea].map(c => new THREE.Color(c));
+  const terracotta = [0xc2643a, 0xb85a34, 0xcc7048, 0xae5232].map(c => new THREE.Color(c));
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const roofColor = b => {
     const def = terracotta[Math.floor(hash(b.id + 7) * terracotta.length)];
@@ -592,7 +592,7 @@ function build(data) {
       if (p.length === 4 && b.h < 14) {
         const q = dist(p[0], p[1]) < dist(p[1], p[2]) ? [p[1], p[2], p[3], p[0]] : p;
         const [A, B, C, D] = q, R1 = [(A[0] + D[0]) / 2, (A[1] + D[1]) / 2], R2 = [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2];
-        const rh = Math.min(2.6, 0.3 * dist(B, C)), ty = top + rh, vt = (top - hmin) / 3.2;
+        const rh = Math.min(2.0, 0.22 * dist(B, C)), ty = top + rh, vt = (top - hmin) / 3.2;
         roofTri(A, top, B, top, R2, ty); roofTri(A, top, R2, ty, R1, ty);
         roofTri(D, top, C, top, R2, ty); roofTri(D, top, R2, ty, R1, ty);
         const gable = (P, Q, T) => {
