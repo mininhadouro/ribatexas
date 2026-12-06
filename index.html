@@ -628,13 +628,7 @@ function build(data) {
         if (L < 0.01) continue;
         const nx = -dz / L, nz = dx / L, junc = nearJ((ax + bx) / 2, (az + bz) / 2, hw + 7);
         const ay = height(ax, az) + lift, by = height(bx, bz) + lift;
-        if (!junc) for (const sd of [1, -1]) {
-          const e0x = nx * sd * hw, e0z = nz * sd * hw, e1x = nx * sd * (hw + 2), e1z = nz * sd * (hw + 2), t = 0.14;
-          sp.push(ax + e0x, ay, az + e0z, bx + e0x, by, bz + e0z, bx + e0x, by + t, bz + e0z,
-                  ax + e0x, ay, az + e0z, bx + e0x, by + t, bz + e0z, ax + e0x, ay + t, az + e0z,
-                  ax + e0x, ay + t, az + e0z, bx + e0x, by + t, bz + e0z, bx + e1x, by + t, bz + e1z,
-                  ax + e0x, ay + t, az + e0z, bx + e1x, by + t, bz + e1z, ax + e1x, ay + t, az + e1z);
-        }
+        if (!junc) swSegs.push([ax, az, bx, bz, nx, nz, hw, ay, by]);
         while (acc + L >= nt) {
           const f = (nt - acc) / L; nt += 13;
           if (urban && !junc) { const sd = (ti++ % 2) ? 1 : -1; streetTrees.push([ax + dx * f + nx * sd * (hw + 1), az + dz * f + nz * sd * (hw + 1)]); }
@@ -649,12 +643,6 @@ function build(data) {
         }
         acc += L;
       }
-    }
-    if (sp.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); g.computeVertexNormals();
-      planarUV(g, 0.85); const sm = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', [215, 0.8]), color: 0xf4f0e6, side: THREE.DoubleSide }); applyDetail(sm, 0.3);
-      scene.add(new THREE.Mesh(g, sm));
     }
   }
 
@@ -963,8 +951,38 @@ function build(data) {
     if (++nb % 1000 === 0) flush();
   }
   flush();
+  try { buildSidewalks(); } catch (err) { console.warn('passeios', err); }
 }
 
+// passeios: do lancil até à fachada mais próxima (até 11 m), como nas ruas do Cartaxo
+const swSegs = [];
+function swWidth(x, z, qx, qz, hw) {
+  for (let d = hw + 0.8; d <= hw + 11; d += 0.5) if (hitsBuilding(x + qx * d, z + qz * d)) return Math.max(1.8, d - hw + 0.3);
+  return 2;
+}
+function buildSidewalks() {
+  const top = [], curb = [], t = 0.14;
+  for (const [ax, az, bx, bz, nx, nz, hw, ay, by] of swSegs) for (const sd of [1, -1]) {
+    const qx = nx * sd, qz = nz * sd;
+    let wa = swWidth(ax, az, qx, qz, hw), wb = swWidth(bx, bz, qx, qz, hw);
+    if (Math.abs(wa - wb) > 3) wa = wb = Math.max(wa, wb);
+    const e0x = qx * hw, e0z = qz * hw;
+    curb.push(ax + e0x, ay, az + e0z, bx + e0x, by, bz + e0z, bx + e0x, by + t, bz + e0z, ax + e0x, ay, az + e0z, bx + e0x, by + t, bz + e0z, ax + e0x, ay + t, az + e0z);
+    const a1x = ax + qx * (hw + wa), a1z = az + qz * (hw + wa), b1x = bx + qx * (hw + wb), b1z = bz + qz * (hw + wb);
+    const ay1 = Math.max(ay + t, height(a1x, a1z) + 0.05), by1 = Math.max(by + t, height(b1x, b1z) + 0.05);
+    top.push(ax + e0x, ay + t, az + e0z, bx + e0x, by + t, bz + e0z, b1x, by1, b1z, ax + e0x, ay + t, az + e0z, b1x, by1, b1z, a1x, ay1, a1z);
+  }
+  if (top.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(top, 3)); g.computeVertexNormals();
+    planarUV(g, 0.85); const sm = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', [215, 0.8]), color: 0xf4f0e6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }); applyDetail(sm, 0.3);
+    scene.add(new THREE.Mesh(g, sm));
+  }
+  if (curb.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(curb, 3)); g.computeVertexNormals();
+    const cm = new THREE.MeshLambertMaterial({ color: 0xcfcabd, side: THREE.DoubleSide }); applyDetail(cm, 0.25);
+    scene.add(new THREE.Mesh(g, cm));
+  }
+}
 function inPoly(x, z, p) {
   let c = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
