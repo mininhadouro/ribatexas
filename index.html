@@ -32,7 +32,7 @@
 <div id="speed">0 <small>km/h</small></div>
 <div id="street"></div>
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · R repor carro</div>
-<div id="credit">© contribuidores do OpenStreetMap (ODbL)</div>
+<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -45,6 +45,41 @@ const BBOX = [LAT0 - DLAT, LON0 - DLON, LAT0 + DLAT, LON0 + DLON];
 const KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KZ = 110574;
 const proj = (lat, lon) => [(lon - LON0) * KX, -(lat - LAT0) * KZ];
 const HALF = Math.max(DLON * KX, DLAT * KZ) + 20;
+const XM = DLON * KX, ZM = DLAT * KZ;
+
+// ---------- relevo (tiles Terrarium, AWS Terrain Tiles) ----------
+const DZ = 14, NT = 2 ** DZ;
+const tileX = lon => (lon + 180) / 360 * NT;
+const tileY = lat => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * NT;
+let elevGrid = null, elevW = 0, elevH = 0, elevX0 = 0, elevY0 = 0, ELEV0 = 0;
+async function loadDEM() {
+  const x0 = Math.floor(tileX(BBOX[1])), x1 = Math.floor(tileX(BBOX[3]));
+  const y0 = Math.floor(tileY(BBOX[2])), y1 = Math.floor(tileY(BBOX[0]));
+  const W = (x1 - x0 + 1) * 256, H = (y1 - y0 + 1) * 256;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  const jobs = [];
+  for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) jobs.push(new Promise((res, rej) => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => { g.drawImage(im, (tx - x0) * 256, (ty - y0) * 256); res(); };
+    im.onerror = () => rej(new Error('DEM'));
+    im.src = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + DZ + '/' + tx + '/' + ty + '.png';
+  }));
+  await Promise.all(jobs);
+  const d = g.getImageData(0, 0, W, H).data, e = new Float32Array(W * H);
+  for (let i = 0; i < e.length; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+  elevGrid = e; elevW = W; elevH = H; elevX0 = x0 * 256; elevY0 = y0 * 256;
+  ELEV0 = 0; ELEV0 = rawElev(0, 0);
+}
+function rawElev(x, z) {
+  if (!elevGrid) return 0;
+  const lon = LON0 + x / KX, lat = LAT0 - z / KZ;
+  let px = tileX(lon) * 256 - elevX0, py = tileY(lat) * 256 - elevY0;
+  px = Math.max(0, Math.min(elevW - 1.001, px)); py = Math.max(0, Math.min(elevH - 1.001, py));
+  const ix = Math.floor(px), iy = Math.floor(py), fx = px - ix, fy = py - iy, i = iy * elevW + ix;
+  return (elevGrid[i] * (1 - fx) + elevGrid[i + 1] * fx) * (1 - fy) + (elevGrid[i + elevW] * (1 - fx) + elevGrid[i + elevW + 1] * fx) * fy;
+}
+function height(x, z) { return rawElev(x, z) - ELEV0; }
 
 const ROAD_W = { motorway:14, trunk:13, primary:11, secondary:9.5, tertiary:8, unclassified:7, residential:7, living_street:5, service:4,
   motorway_link:7, trunk_link:7, primary_link:7, secondary_link:7, tertiary_link:6 };
@@ -92,8 +127,18 @@ const sun = new THREE.DirectionalLight(0xfff2d6, 1.4); sun.position.set(-300, 50
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
-const ground = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 4, HALF * 4), new THREE.MeshLambertMaterial({ color: 0x8aa062 }));
-ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const farGround = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 8, HALF * 8), new THREE.MeshLambertMaterial({ color: 0x8aa062 }));
+farGround.rotation.x = -Math.PI / 2; farGround.position.y = -80; scene.add(farGround);
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x8aa062 });
+function loadOrtho() {
+  const w = Math.min(4096, renderer.capabilities.maxTextureSize);
+  const h = Math.round(w * (2 * DLAT * KZ) / (2 * DLON * KX));
+  const url = 'https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&SRS=EPSG:4326&BBOX=' + [BBOX[1], BBOX[0], BBOX[3], BBOX[2]].join(',') + '&WIDTH=' + w + '&HEIGHT=' + h + '&FORMAT=image/jpeg';
+  new THREE.TextureLoader().setCrossOrigin('anonymous').load(url, t => {
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    groundMat.map = t; groundMat.color.setScalar(1.4); groundMat.needsUpdate = true;
+  }, undefined, () => console.warn('ortofoto indisponivel'));
+}
 
 // ---------- construir mundo ----------
 const roads = [];      // {pts:[[x,z]], w, name, rank}
@@ -101,6 +146,36 @@ const buildings = [];  // {pts, h, minx,maxx,minz,maxz}
 const cells = new Map(); const CELL = 40;
 
 function hash(n) { n = Math.sin(n * 12.9898) * 43758.5453; return n - Math.floor(n); }
+
+function densify(pts, maxL) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / maxL));
+    for (let k = 1; k <= n; k++) out.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+  }
+  return out;
+}
+
+function buildTerrain() {
+  const STEP = 8, nx = Math.round(2 * XM / STEP), nz = Math.round(2 * ZM / STEP), row = nx + 1;
+  const pos = new Float32Array(row * (nz + 1) * 3), uv = new Float32Array(row * (nz + 1) * 2);
+  for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+    const x = -XM + 2 * XM * i / nx, z = -ZM + 2 * ZM * j / nz, k = j * row + i;
+    pos[k * 3] = x; pos[k * 3 + 1] = height(x, z); pos[k * 3 + 2] = z;
+    uv[k * 2] = i / nx; uv[k * 2 + 1] = 1 - j / nz;
+  }
+  const idx = new Uint32Array(nx * nz * 6); let p = 0;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const a = j * row + i, b = a + 1, c = a + row, d = c + 1;
+    idx[p++] = a; idx[p++] = c; idx[p++] = b; idx[p++] = b; idx[p++] = c; idx[p++] = d;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, groundMat));
+}
 
 function build(data) {
   for (const el of data.elements) {
@@ -119,40 +194,40 @@ function build(data) {
     }
   }
 
-  // estradas
-  const roadGeos = [];
+  // estradas (coladas ao terreno)
   const colors = [0x4a4d52, 0x4a4d52, 0x50535a, 0x55585f, 0x5a5d64, 0x5e6168];
   const byRank = [[], [], [], [], [], []];
   for (const r of roads) byRank[r.rank].push(r);
   byRank.forEach((list, rank) => {
     const pos = [];
-    const y = 0.05 + rank * 0.02;
-    const tri = (ax, az, bx, bz, cx, cz) => {
-      if ((bz - az) * (cx - ax) - (bx - ax) * (cz - az) < 0) { [bx, bz, cx, cz] = [cx, cz, bx, bz]; }
-      pos.push(ax, y, az, bx, y, bz, cx, y, cz);
-    };
-    const quad = (ax, az, bx, bz, w) => {
-      const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz); if (L < 0.01) return;
-      const nx = -dz / L * w / 2, nz = dx / L * w / 2;
-      tri(ax + nx, az + nz, bx + nx, bz + nz, ax - nx, az - nz); tri(bx + nx, bz + nz, bx - nx, bz - nz, ax - nx, az - nz);
-    };
-    const disc = (x, z, w) => {
-      const rr = w / 2, n = 8;
-      for (let i = 0; i < n; i++) {
-        const a0 = i / n * Math.PI * 2, a1 = (i + 1) / n * Math.PI * 2;
-        tri(x, z, x + Math.cos(a0) * rr, z + Math.sin(a0) * rr, x + Math.cos(a1) * rr, z + Math.sin(a1) * rr);
-      }
+    const lift = 0.25 + rank * 0.03;
+    const tri = (ax, ay, az, bx, by, bz, cx, cy, cz) => {
+      if ((bz - az) * (cx - ax) - (bx - ax) * (cz - az) < 0) { [bx, by, bz, cx, cy, cz] = [cx, cy, cz, bx, by, bz]; }
+      pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
     };
     for (const r of list) {
-      for (let i = 0; i < r.pts.length - 1; i++) quad(r.pts[i][0], r.pts[i][1], r.pts[i + 1][0], r.pts[i + 1][1], r.w);
-      for (const p of r.pts) disc(p[0], p[1], r.w);
+      const dp = densify(r.pts, 8), dh = dp.map(([x, z]) => height(x, z) + lift), w = r.w;
+      for (let i = 0; i < dp.length - 1; i++) {
+        const [ax, az] = dp[i], [bx, bz] = dp[i + 1], dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
+        if (L < 0.01) continue;
+        const nx = -dz / L * w / 2, nz = dx / L * w / 2, ay = dh[i], by = dh[i + 1];
+        tri(ax + nx, ay, az + nz, bx + nx, by, bz + nz, ax - nx, ay, az - nz);
+        tri(bx + nx, by, bz + nz, bx - nx, by, bz - nz, ax - nx, ay, az - nz);
+      }
+      for (let i = 0; i < dp.length; i++) {
+        const [x, z] = dp[i], y = dh[i], rr = w / 2;
+        for (let k = 0; k < 8; k++) {
+          const a0 = k / 8 * Math.PI * 2, a1 = (k + 1) / 8 * Math.PI * 2;
+          tri(x, y, z, x + Math.cos(a0) * rr, y, z + Math.sin(a0) * rr, x + Math.cos(a1) * rr, y, z + Math.sin(a1) * rr);
+        }
+      }
     }
     if (!pos.length) return;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    { const nn = new Float32Array(pos.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); }
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: colors[rank] }));
-    scene.add(m);
+    const nn = new Float32Array(pos.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1;
+    g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: colors[rank], polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
   });
 
   // edifícios (fundidos em blocos)
@@ -163,8 +238,11 @@ function build(data) {
   for (const b of buildings) {
     try {
       const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
-      const g = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
+      let hmin = 1e9, hmax = -1e9;
+      for (const [x, z] of b.pts) { const q = height(x, z); hmin = Math.min(hmin, q); hmax = Math.max(hmax, q); }
+      const g = new THREE.ExtrudeGeometry(shape, { depth: b.h + (hmax - hmin) + 1, bevelEnabled: false });
       g.rotateX(-Math.PI / 2);
+      g.translate(0, hmin - 1, 0);
       g.deleteAttribute('uv');
       const c = new THREE.Color(palette[Math.floor(hash(b.id + 1) * palette.length)]);
       const cnt = g.attributes.position.count, col = new Float32Array(cnt * 3);
@@ -236,7 +314,7 @@ const carMesh = new THREE.Group();
   for (const [x, z] of [[-1, 1.3], [1, 1.3], [-1, -1.3], [1, -1.3]]) { const w = new THREE.Mesh(wg, wm); w.position.set(x, 0.38, z); carMesh.add(w); }
   scene.add(carMesh);
 }
-const car = { x: 0, z: 0, h: 0, v: 0, steer: 0 };
+const car = { x: 0, z: 0, h: 0, v: 0, steer: 0, y: 0, pitch: 0 };
 let startPose = { x: 0, z: 0, h: 0 };
 function findStart() {
   let best = null, bd = 1e9;
@@ -247,6 +325,7 @@ function findStart() {
   if (!best) for (const r of roads) { const [x, z] = r.pts[0]; const d = Math.hypot(x, z); if (d < bd) { bd = d; best = { x, z, h: 0 }; } }
   startPose = best || { x: 0, z: 0, h: 0 };
   Object.assign(car, startPose, { v: 0, steer: 0 });
+  car.y = height(car.x, car.z);
 }
 
 // ---------- controlos ----------
@@ -275,6 +354,7 @@ function step(dt) {
   if (back) car.v -= (car.v > 0 ? 24 : 8) * dt;
   if (!fwd && !back) car.v -= Math.sign(car.v) * Math.min(Math.abs(car.v), 4 * dt);
   if (hand) car.v -= Math.sign(car.v) * Math.min(Math.abs(car.v), 28 * dt);
+  { const ds = 2, sl = (height(car.x + Math.sin(car.h) * ds, car.z + Math.cos(car.h) * ds) - height(car.x - Math.sin(car.h) * ds, car.z - Math.cos(car.h) * ds)) / (2 * ds); car.v -= 9.81 * sl * 0.5 * dt; }
   car.v *= 1 - 0.02 * dt * 10 * 0.1;
   car.v = Math.max(-10, Math.min(36, car.v));
   const maxSteer = 0.62 / (1 + Math.abs(car.v) * 0.09);
@@ -289,8 +369,8 @@ function step(dt) {
     if (hitsBuilding(nx + lx * c + lz * s, nz - lx * s + lz * c)) { hit = true; break; }
   }
   if (hit) { car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
-  const lim = HALF - 10;
-  if (Math.abs(car.x) > lim || Math.abs(car.z) > lim) { car.x = Math.max(-lim, Math.min(lim, car.x)); car.z = Math.max(-lim, Math.min(lim, car.z)); car.v *= 0.5; }
+  const lx = XM - 10, lz = ZM - 10;
+  if (Math.abs(car.x) > lx || Math.abs(car.z) > lz) { car.x = Math.max(-lx, Math.min(lx, car.x)); car.z = Math.max(-lz, Math.min(lz, car.z)); car.v *= 0.5; }
 }
 
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
@@ -300,19 +380,20 @@ function updateCamera(dt, first) {
   if (first) camH = car.h;
   const back = 9 + Math.abs(car.v) * 0.12;
   const tx = car.x - Math.sin(camH) * back, tz = car.z - Math.cos(camH) * back;
-  if (first) camPos.set(tx, 4.5, tz); else camPos.lerp(new THREE.Vector3(tx, 4.5 + Math.abs(car.v) * 0.03, tz), Math.min(1, dt * 6));
+  if (first) camPos.set(tx, car.y + 4.5, tz); else camPos.lerp(new THREE.Vector3(tx, car.y + 4.5 + Math.abs(car.v) * 0.03, tz), Math.min(1, dt * 6));
   camera.position.copy(camPos);
-  camLook.set(car.x + Math.sin(car.h) * 4, 1.2, car.z + Math.cos(car.h) * 4);
+  camLook.set(car.x + Math.sin(car.h) * 4, car.y + 1.2, car.z + Math.cos(car.h) * 4);
   camera.lookAt(camLook);
 }
 
 // ---------- arranque ----------
 (async () => {
   try {
-    const data = await loadData();
+    loadOrtho();
+    const [data] = await Promise.all([loadData(), loadDEM().catch(err => console.warn('sem relevo', err))]);
     setMsg('A construir a vila…');
     await new Promise(r => setTimeout(r, 30));
-    build(data);
+    buildTerrain(); build(data);
     if (!roads.length) throw new Error('sem estradas nos dados');
     buildMinimap(); findStart(); updateCamera(0, true);
     $('load').style.display = 'none';
@@ -320,7 +401,7 @@ function updateCamera(dt, first) {
     renderer.setAnimationLoop(now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       step(dt);
-      carMesh.position.set(car.x, 0.05, car.z); carMesh.rotation.y = car.h;
+      { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); }
       updateCamera(dt, false);
       $('speed').firstChild.textContent = Math.round(Math.abs(car.v) * 3.6) + ' ';
       streetT -= dt; if (streetT <= 0) { streetT = 0.5; $('street').textContent = nearestStreet(car.x, car.z); }
