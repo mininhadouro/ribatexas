@@ -95,11 +95,18 @@ const setMsg = (t, retry) => {
 // ---------- dados OSM ----------
 async function loadData() {
   try { const r = await fetch('cartaxo.json'); if (r.ok) return await r.json(); } catch (e) {}
-  const key = 'ribatexas-osm-v1';
+  const key = 'ribatexas-osm-v2';
   try { const c = localStorage.getItem(key); if (c) return JSON.parse(c); } catch (e) {}
   const bb = BBOX.join(',');
   const hw = '^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$';
-  const q = '[out:json][timeout:60];(way["highway"~"' + hw + '"](' + bb + ');way["building"](' + bb + '););out geom;';
+  const B = '(' + bb + ');';
+  const q = '[out:json][timeout:90];(way["highway"~"' + hw + '"]' + B + 'way["building"]' + B +
+    'way["highway"~"^(footway|pedestrian|path|cycleway|steps|track)$"]' + B +
+    'way["landuse"~"^(grass|recreation_ground|village_green|cemetery|greenfield)$"]' + B +
+    'way["leisure"~"^(park|garden|pitch|playground|sports_centre|stadium|track|swimming_pool)$"]' + B +
+    'way["natural"~"^(water|scrub|grassland|sand|bare_rock)$"]' + B +
+    'way["amenity"="parking"]' + B + 'way["place"="square"]' + B + 'way["waterway"="riverbank"]' + B +
+    'node["highway"="crossing"]' + B + ');out geom;';
   const mirrors = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   let lastErr;
   for (const url of mirrors) {
@@ -273,22 +280,133 @@ function buildTerrain() {
   scene.add(new THREE.Mesh(g, groundMat));
 }
 
+const covers = [], paths = [], crossings = [];
+function coverKind(t) {
+  if (/^(pitch|sports_centre|stadium|track)$/.test(t.leisure || '')) return 'pitch';
+  if (t.leisure === 'playground') return 'playground';
+  if (t.leisure === 'swimming_pool') return 'water';
+  if (t.leisure === 'park' || t.leisure === 'garden' || /^(grass|recreation_ground|village_green|greenfield)$/.test(t.landuse || '')) return 'grass';
+  if (t.landuse === 'cemetery') return 'cemetery';
+  if (t.natural === 'water' || t.waterway === 'riverbank') return 'water';
+  if (/^(scrub|grassland)$/.test(t.natural || '')) return 'scrub';
+  if (/^(sand|bare_rock)$/.test(t.natural || '')) return 'sand';
+  if (t.amenity === 'parking') return 'parking';
+  if (t.place === 'square') return 'plaza';
+  return null;
+}
+const COVER_COL = { grass: 0x7fa04c, pitch: 0x5d9a4b, playground: 0xb96a4e, water: 0x4a7fa0, cemetery: 0x9aa27a, scrub: 0x8b8f55, sand: 0xd2c08e, parking: 0x6c6f74, plaza: 0xc4b9a4 };
+function buildGround() {
+  const groups = {}, up = (a, b, c) => ((b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1])) >= 0;
+  let total = 0;
+  const emit = (out, a, b, c, d) => {
+    const m = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    const L = Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), Math.hypot(b[0] - c[0], b[1] - c[1]), Math.hypot(c[0] - a[0], c[1] - a[1]));
+    if (L > 14 && d < 4) { const ab = m(a, b), bc = m(b, c), ca = m(c, a); emit(out, a, ab, ca, d + 1); emit(out, ab, b, bc, d + 1); emit(out, ca, bc, c, d + 1); emit(out, ab, bc, ca, d + 1); return; }
+    const t = up(a, b, c) ? [a, b, c] : [a, c, b];
+    for (const [x, z] of t) out.push(x, height(x, z) + 0.1, z);
+    total++;
+  };
+  for (const cv of covers) {
+    if (total > 300000) break;
+    try {
+      const p = cv.pts, cont = p.map(([x, z]) => new THREE.Vector2(x, z));
+      const out = groups[cv.kind] || (groups[cv.kind] = []);
+      for (const t of THREE.ShapeUtils.triangulateShape(cont, [])) emit(out, p[t[0]], p[t[1]], p[t[2]], 0);
+    } catch (e) {}
+  }
+  for (const [kind, pos] of Object.entries(groups)) {
+    if (!pos.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const nn = new Float32Array(pos.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1;
+    g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+    const m = new THREE.MeshLambertMaterial({ color: COVER_COL[kind], polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+    applyDetail(m, kind === 'water' ? 0.25 : 0.8); scene.add(new THREE.Mesh(g, m));
+  }
+  // caminhos pedonais e ciclovias
+  const pp = [];
+  const quad = (arr, a, b, c, dd) => { for (const q of [[a, b, c], [b, dd, c]]) { const t = up([q[0][0], q[0][2]], [q[1][0], q[1][2]], [q[2][0], q[2][2]]) ? q : [q[0], q[2], q[1]]; for (const v of t) arr.push(v[0], v[1], v[2]); } };
+  for (const pa of paths) {
+    const dp = densify(pa.pts, 6), w = pa.w / 2;
+    for (let i = 0; i < dp.length - 1; i++) {
+      const [ax, az] = dp[i], [bx, bz] = dp[i + 1], dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
+      if (L < 0.01) continue;
+      const nx = -dz / L * w, nz = dx / L * w, ay = height(ax, az) + 0.18, by = height(bx, bz) + 0.18;
+      quad(pp, [ax + nx, ay, az + nz], [bx + nx, by, bz + nz], [ax - nx, ay, az - nz], [bx - nx, by, bz - nz]);
+    }
+  }
+  if (pp.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3));
+    const nn = new Float32Array(pp.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+    const m = new THREE.MeshLambertMaterial({ color: 0xbfb6a2, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 }); applyDetail(m, 0.8); scene.add(new THREE.Mesh(g, m));
+  }
+  // passadeiras (zebras) nos nós highway=crossing do OSM
+  const zp = [], done = [];
+  for (const [cx, cz] of crossings) {
+    if (done.some(d => Math.hypot(d[0] - cx, d[1] - cz) < 6)) continue;
+    let best = null, bd = 12;
+    for (const r of roads) for (let i = 0; i < r.pts.length - 1; i++) {
+      const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+      if (L2 < 0.01) continue;
+      const t = Math.max(0, Math.min(1, ((cx - ax) * dx + (cz - az) * dz) / L2)), px = ax + dx * t, pz = az + dz * t, d = Math.hypot(cx - px, cz - pz);
+      if (d < bd) { bd = d; best = { px, pz, L: Math.sqrt(L2), dx: dx / Math.sqrt(L2), dz: dz / Math.sqrt(L2), w: r.w }; }
+    }
+    if (!best || best.w < 5) continue;
+    done.push([cx, cz]);
+    const hl = Math.min(best.w, 12) / 2 - 0.3, nx = -best.dz, nz = best.dx;
+    for (let k = -3; k <= 3; k++) {
+      const ox = best.px + best.dx * k * 1.0, oz = best.pz + best.dz * k * 1.0, hw = 0.25;
+      const A = [ox - best.dx * hw + nx * hl, oz - best.dz * hw + nz * hl], Bq = [ox + best.dx * hw + nx * hl, oz + best.dz * hw + nz * hl],
+            C = [ox - best.dx * hw - nx * hl, oz - best.dz * hw - nz * hl], D = [ox + best.dx * hw - nx * hl, oz + best.dz * hw - nz * hl];
+      const y = p => height(p[0], p[1]) + 0.38;
+      quad(zp, [A[0], y(A), A[1]], [Bq[0], y(Bq), Bq[1]], [C[0], y(C), C[1]], [D[0], y(D), D[1]]);
+    }
+  }
+  if (zp.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(zp, 3));
+    const nn = new Float32Array(zp.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+    scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0xf2f0ea, polygonOffset: true, polygonOffsetFactor: -4.5, polygonOffsetUnits: -4.5 })));
+  }
+}
+
 function build(data) {
   for (const el of data.elements) {
+    if (el.type === 'node' && el.tags && el.tags.highway === 'crossing' && el.lat != null) { crossings.push(proj(el.lat, el.lon)); continue; }
     if (el.type !== 'way' || !el.geometry) continue;
     const pts = el.geometry.map(g => proj(g.lat, g.lon));
     const t = el.tags || {};
-    if (t.highway) {
+    if (t.highway && /^(footway|pedestrian|path|cycleway|steps|track)$/.test(t.highway)) {
+      if (t.area === 'yes' && pts.length >= 4) covers.push({ pts: pts.slice(0, -1), kind: 'plaza' });
+      else if (t.highway !== 'steps') paths.push({ pts, w: t.highway === 'pedestrian' ? 5 : t.highway === 'track' ? 3.5 : 2.2 });
+    } else if (t.highway) {
       roads.push({ pts, w: ROAD_W[t.highway] || 6, name: t.name || '', rank: ROAD_RANK[t.highway] ?? 0 });
     } else if (t.building && pts.length >= 4) {
       let h = parseFloat(t.height);
-      if (!(h > 0)) { const lv = parseFloat(t['building:levels']); h = lv > 0 ? lv * 3.2 + 0.8 : (Math.hypot(pts[0][0], pts[0][1]) < 800 ? 2 + Math.floor(hash(el.id) * 4) : 1 + Math.floor(hash(el.id) * 3)) * 3.2 + 0.8; }
+      if (!(h > 0)) {
+        const lv = parseFloat(t['building:levels']);
+        if (lv > 0) h = lv * 3.2 + 0.8;
+        else {
+          let ar = 0; for (let i = 0; i < pts.length - 1; i++) ar += pts[i][0] * pts[i + 1][1] - pts[i + 1][0] * pts[i][1];
+          ar = Math.abs(ar) / 2;
+          const dc = Math.hypot(pts[0][0], pts[0][1]), r = hash(el.id);
+          let fl;
+          if (ar < 30) fl = 1;
+          else if (ar > 800) fl = r < 0.7 ? 1 : 2;
+          else if (dc < 500) fl = 2 + Math.floor(r * 4);
+          else if (dc < 1000) fl = 1 + Math.floor(r * 3);
+          else fl = 1 + Math.floor(r * 2);
+          h = fl * 3.2 + 0.8; if (ar > 800) h = Math.max(h, 6.5);
+        }
+      }
       const p = pts.slice(0, -1);
       let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
       for (const [x, z] of p) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
       buildings.push({ id: el.id, pts: p, h, minx, maxx, minz, maxz });
+    } else if (pts.length >= 4) {
+      const k = coverKind(t); if (k) covers.push({ pts: pts.slice(0, -1), kind: k });
     }
   }
+  buildGround();
 
   // estradas (coladas ao terreno)
   const colors = [0x4a4d52, 0x4a4d52, 0x50535a, 0x55585f, 0x5a5d64, 0x5e6168];
