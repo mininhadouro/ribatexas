@@ -1460,7 +1460,9 @@ function stepPeds(dt) {
       setAct(p, 'run', 0.15);
       if (p.fleeT <= 0) { if (p.cop) retire(p); else p.state = 'walk'; }
     } else if (p.state === 'hostile') {
-      turnTo(p, Math.atan2(dxp, dzp), dt * 6);
+      let tgtA = Math.atan2(dxp, dzp);
+      if (p.cop && dp > 40) { const fl = flowTarget(p); if (fl) tgtA = Math.atan2(fl[0] - p.x, fl[1] - p.z); }
+      turnTo(p, tgtA, dt * 6);
       const stop = p.cop ? (p.mil ? 32 : 13) : 16, sp = p.cop ? (dp > stop + 12 ? 5.4 : 2.8) : 2.2;
       if (dp > stop && p.acts.walk) {
         for (const off of (p.cop ? [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4] : [0])) {
@@ -1499,23 +1501,51 @@ function addHeat(n) { wanted.heat = Math.min(16, wanted.heat + n); wanted.idle =
 function starsFor(h) { let s = 0; for (const t of STAR_AT) if (h >= t) s++; return s; }
 function retire(p) { p.gone = true; p.state = 'dead'; p.deadT = 99; p.hostile = false; p.aim = false; p.g.visible = false; if (p.rev) p.rev.visible = false; }
 function placeCop(p, x, z) {
-  Object.assign(p, { gone: false, x, z, h: 0, state: 'walk', hp: p.mil ? 9 : 5, hostile: false, aim: false, deadT: 0, fall: 0, fleeT: 0, calmT: 0, dev: 0, speed: 1.3 });
+  Object.assign(p, { gone: false, x, z, h: 0, state: 'walk', hp: p.mil ? 9 : 5, hostile: false, aim: false, deadT: 0, fall: 0, fleeT: 0, calmT: 0, dev: 0, speed: 1.3, node: null });
   p.mixer.stopAllAction(); p.cur = ''; p.g.rotation.x = 0; p.g.visible = true; setAct(p, 'idle', 0);
   makeHostile(p); p.shootT = 0.8 + Math.random() * 0.8;
 }
 function spawnCop(p) {
-  if (!spawnPed(p, 55, 95)) { retire(p); return false; }
-  p.gone = false; p.hp = p.mil ? 9 : 5; makeHostile(p); p.shootT = 0.8 + Math.random() * 0.8; return true;
+  const i = randNode(55, 110); if (i < 0) { retire(p); return false; }
+  placeCop(p, RG.nodes[i][0] + (Math.random() - 0.5) * 3, RG.nodes[i][1] + (Math.random() - 0.5) * 3); return true;
+}
+// grafo das estradas: campo de fluxo para perseguições
+let RG = null;
+function buildRG() {
+  const nodes = [], adj = [];
+  for (const e of ends) for (let i = 0; i < e.p.length; i++) { nodes.push(e.p[i]); adj.push([]); if (i > 0) { const a = nodes.length - 2, b = nodes.length - 1; adj[a].push(b); adj[b].push(a); } }
+  const cell = 6, grid = new Map(), key = (x, z) => x + ',' + z;
+  nodes.forEach((n, i) => { const k = key(Math.floor(n[0] / cell), Math.floor(n[1] / cell)); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
+  nodes.forEach((n, i) => { const cx = Math.floor(n[0] / cell), cz = Math.floor(n[1] / cell); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const L = grid.get(key(cx + a, cz + b)); if (!L) continue; for (const j of L) if (j !== i && Math.hypot(nodes[j][0] - n[0], nodes[j][1] - n[1]) < 5 && !adj[i].includes(j)) adj[i].push(j); } });
+  RG = { nodes, adj, dist: new Float32Array(nodes.length).fill(1e9) };
+}
+function nearestNode(x, z) { let s = 0, bd = 1e18; const N = RG.nodes; for (let i = 0; i < N.length; i++) { const d = (N[i][0] - x) ** 2 + (N[i][1] - z) ** 2; if (d < bd) { bd = d; s = i; } } return s; }
+function updateFlow() {
+  const R = RG, s = nearestNode(car.x, car.z); R.dist.fill(1e9); R.dist[s] = 0;
+  const h = [[0, s]];
+  while (h.length) {
+    let top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { let l = 2 * i + 1, r = l + 1, m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[i], h[m]] = [h[m], h[i]]; i = m; } }
+    const [d, u] = top; if (d > R.dist[u]) continue;
+    for (const v of R.adj[u]) { const nd = d + Math.hypot(R.nodes[v][0] - R.nodes[u][0], R.nodes[v][1] - R.nodes[u][1]); if (nd < R.dist[v]) { R.dist[v] = nd; h.push([nd, v]); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } } }
+  }
+}
+function flowTarget(c) {
+  if (!RG) return null;
+  if (c.node == null || Math.hypot(RG.nodes[c.node][0] - c.x, RG.nodes[c.node][1] - c.z) > 25) c.node = nearestNode(c.x, c.z);
+  if (RG.dist[c.node] >= 1e9) return null;
+  const n = RG.nodes[c.node];
+  if (Math.hypot(n[0] - c.x, n[1] - c.z) < 4) { let best = c.node, bd = RG.dist[c.node]; for (const j of RG.adj[c.node]) if (RG.dist[j] < bd) { bd = RG.dist[j]; best = j; } c.node = best; }
+  return RG.nodes[c.node];
+}
+function randNode(minD, maxD) {
+  if (!RG) return -1;
+  for (let t = 0; t < 120; t++) { const i = Math.floor(Math.random() * RG.nodes.length), [x, z] = RG.nodes[i], d = Math.hypot(x - car.x, z - car.z); if (d >= minD && d <= maxD && !hitsBuilding(x, z)) return i; }
+  return -1;
 }
 function roadSpawn(c, minD, maxD) {
-  if (!ends.length) return false;
-  for (let t = 0; t < 80; t++) {
-    const e = ends[Math.floor(Math.random() * ends.length)], i = Math.floor(Math.random() * (e.p.length - 1)), [x, z] = e.p[i], d = Math.hypot(x - car.x, z - car.z);
-    if (d < minD || d > maxD || hitsBuilding(x, z)) continue;
-    const nx = e.p[i + 1];
-    Object.assign(c, { on: true, x, z, h: Math.atan2(nx[0] - x, nx[1] - z), v: 0, stuck: 0, dropT: 3, hitT: 0, fireT: 3 }); c.mesh.visible = true; return true;
-  }
-  return false;
+  const i = randNode(minD, maxD); if (i < 0) return false;
+  const [x, z] = RG.nodes[i], j = RG.adj[i][0], nx = j != null ? RG.nodes[j] : [x, z + 1];
+  Object.assign(c, { on: true, x, z, h: Math.atan2(nx[0] - x, nx[1] - z), v: 0, stuck: 0, dropT: 3, hitT: 0, fireT: 3, node: i }); c.mesh.visible = true; return true;
 }
 function retireVeh(c) { c.on = false; c.mesh.visible = false; }
 async function buildPolice() {
@@ -1542,7 +1572,7 @@ async function buildPolice() {
 }
 // perseguição simples: vira para o jogador, evita edifícios com sondas à frente
 function driveChase(c, dt, vmax, turn, stopD) {
-  const dx = car.x - c.x, dz = car.z - c.z, d = Math.hypot(dx, dz), want = Math.atan2(dx, dz);
+  const dx = car.x - c.x, dz = car.z - c.z, d = Math.hypot(dx, dz), fl = d > 40 ? flowTarget(c) : null, want = fl ? Math.atan2(fl[0] - c.x, fl[1] - c.z) : Math.atan2(dx, dz);
   let best = want, ok = false;
   for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6]) {
     const a = want + off;
@@ -1621,6 +1651,8 @@ function stepWanted(dt) {
     if (seen) wanted.idle = 0; else wanted.idle += dt;
     if (wanted.idle > 10) wanted.heat = Math.max(0, wanted.heat - dt * 0.25);
   }
+  if (!RG && ends.length) buildRG();
+  wanted.flowT = (wanted.flowT || 0) - dt; if (RG && wanted.stars > 0 && wanted.flowT <= 0) { wanted.flowT = 1; updateFlow(); }
   if (wanted.stars === 0 || player.dead > 0) return;
   wanted.spawnT -= dt; if (wanted.spawnT > 0) return; wanted.spawnT = 1.2;
   const W = WANT[wanted.stars];
