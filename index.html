@@ -31,7 +31,7 @@
 <canvas id="mini" width="180" height="180"></canvas>
 <div id="speed">0 <small>km/h</small></div>
 <div id="street"></div>
-<div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · R repor carro</div>
+<div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · R repor carro</div>
 <div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0)</div>
 
 <script type="module">
@@ -1114,6 +1114,75 @@ const carMesh = new THREE.Group();
   loadCar('sedanSports').then(src => { const m = carInstance(src, 0xc9302c); carMesh.clear(); carMesh.add(m); }).catch(err => console.warn('modelo do jogador', err));
 }
 const car = { x: 0, z: 0, h: 0, v: 0, steer: 0, y: 0, pitch: 0 };
+// ---------- a pé / roubar carros ----------
+let onFoot = false, parked = null, walkT = 0;
+const pedMesh = new THREE.Group(); pedMesh.visible = false;
+const pedLegs = [];
+{
+  const mat = c => new THREE.MeshLambertMaterial({ color: c });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.72, 0.3), mat(0x2b4a7a)); torso.position.y = 1.22;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), mat(0xe0b08c)); head.position.y = 1.8;
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x2a1d14)); hair.position.y = 1.82;
+  pedMesh.add(torso, head, hair);
+  for (const sx of [-0.14, 0.14]) { const g = new THREE.Group(); g.position.set(sx, 0.86, 0); const l = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.86, 0.26), mat(0x222831)); l.position.y = -0.43; g.add(l); pedMesh.add(g); pedLegs.push(g); }
+  for (const sx of [-0.37, 0.37]) { const g = new THREE.Group(); g.position.set(sx, 1.52, 0); const a = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.62, 0.2), mat(0x2b4a7a)); a.position.y = -0.3; g.add(a); pedMesh.add(g); pedLegs.push(g); }
+  scene.add(pedMesh);
+}
+function addBox(x, z, h) {
+  const c = Math.cos(h), s = Math.sin(h), pts = [[-0.9, -2], [0.9, -2], [0.9, 2], [-0.9, 2]].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
+  const b = { id: 0, pts, h: 1.5, minx: Math.min(...pts.map(p => p[0])), maxx: Math.max(...pts.map(p => p[0])), minz: Math.min(...pts.map(p => p[1])), maxz: Math.max(...pts.map(p => p[1])) };
+  for (let cx = Math.floor(b.minx / CELL); cx <= Math.floor(b.maxx / CELL); cx++)
+    for (let cz = Math.floor(b.minz / CELL); cz <= Math.floor(b.maxz / CELL); cz++) { const k = cx + ',' + cz; (cells.get(k) || cells.set(k, []).get(k)).push(b); }
+  return b;
+}
+let parkedBox = null;
+function exitCar() {
+  if (onFoot || Math.abs(car.v) > 4) return;
+  parked = { x: car.x, z: car.z, h: car.h, pitch: car.pitch };
+  const c = Math.cos(car.h), s = Math.sin(car.h);
+  let px = car.x + c * 2.0, pz = car.z - s * 2.0;
+  if (hitsBuilding(px, pz)) { px = car.x - c * 2.0; pz = car.z + s * 2.0; }
+  if (hitsBuilding(px, pz)) { px = car.x; pz = car.z; }
+  car.x = px; car.z = pz; car.v = 0; car.steer = 0; onFoot = true; pedMesh.visible = true;
+  parkedBox = addBox(parked.x, parked.z, parked.h);
+}
+function dropBox() {
+  if (!parkedBox) return; const b = parkedBox; parkedBox = null;
+  for (let cx = Math.floor(b.minx / CELL); cx <= Math.floor(b.maxx / CELL); cx++)
+    for (let cz = Math.floor(b.minz / CELL); cz <= Math.floor(b.maxz / CELL); cz++) { const l = cells.get(cx + ',' + cz); if (l) { const i = l.indexOf(b); if (i >= 0) l.splice(i, 1); } }
+}
+function enterCar() {
+  if (!onFoot) return;
+  if (parked && Math.hypot(parked.x - car.x, parked.z - car.z) < 4.5) {
+    dropBox(); Object.assign(car, { x: parked.x, z: parked.z, h: parked.h, v: 0, steer: 0 }); parked = null; onFoot = false; pedMesh.visible = false; return;
+  }
+  let best = null, bd = 4.8;
+  for (const n of npcs) { const d = Math.hypot(n.x - car.x, n.z - car.z); if (d < bd) { bd = d; best = n; } }
+  if (!best) return;
+  // o carro que deixaste fica estacionado onde estava
+  if (parked) {
+    const left = new THREE.Group(); left.rotation.order = 'YXZ';
+    for (const ch of carMesh.children) left.add(ch.clone(true));
+    left.position.copy(carMesh.position); left.rotation.copy(carMesh.rotation); scene.add(left);
+  }
+  carMesh.clear(); const model = best.mesh.children[0]; carMesh.add(model);
+  scene.remove(best.mesh); npcs.splice(npcs.indexOf(best), 1);
+  Object.assign(car, { x: best.x, z: best.z, h: best.h, v: Math.min(best.v, 8), steer: 0 });
+  parked = null; onFoot = false; pedMesh.visible = false;
+}
+function stepFoot(dt) {
+  const run = down('ShiftLeft', 'ShiftRight'), sp = run ? 8 : 4.2;
+  const f = (down('KeyW', 'ArrowUp') ? 1 : 0) - (down('KeyS', 'ArrowDown') ? 1 : 0), t = (down('KeyA', 'ArrowLeft') ? 1 : 0) - (down('KeyD', 'ArrowRight') ? 1 : 0);
+  car.h += t * 2.6 * dt; car.v = f * sp * (f < 0 ? 0.5 : 1);
+  const dx = Math.sin(car.h) * car.v * dt, dz = Math.cos(car.h) * car.v * dt;
+  if (!hitsBuilding(car.x + dx, car.z + dz)) { car.x += dx; car.z += dz; }
+  else if (!hitsBuilding(car.x + dx, car.z)) car.x += dx; else if (!hitsBuilding(car.x, car.z + dz)) car.z += dz;
+  for (const n of npcs) { const ddx = car.x - n.x, ddz = car.z - n.z, d = Math.hypot(ddx, ddz); if (d < 1.9 && d > 0.01) { const px = car.x + ddx / d * (1.9 - d), pz = car.z + ddz / d * (1.9 - d); if (!hitsBuilding(px, pz)) { car.x = px; car.z = pz; } } }
+  walkT += Math.abs(car.v) * dt * 1.6;
+  const sw = Math.abs(car.v) > 0.1 ? Math.sin(walkT) * 0.7 : 0;
+  pedLegs[0].rotation.x = sw; pedLegs[1].rotation.x = -sw; pedLegs[2].rotation.x = -sw * 0.8; pedLegs[3].rotation.x = sw * 0.8;
+  const lx = XM - 10, lz = ZM - 10; car.x = Math.max(-lx, Math.min(lx, car.x)); car.z = Math.max(-lz, Math.min(lz, car.z));
+}
 let startPose = { x: 0, z: 0, h: 0 }, topCam = 0;
 function buildTraffic() {
   const cand = roads.filter(r => r.rank >= 1 && r.w >= 6.5 && r.pts.length >= 2);
@@ -1140,7 +1209,7 @@ function stepTraffic(dt) {
     // travar se houver o jogador ou outro carro à frente
     let blocked = false;
     const chk = (ox, oz) => { const rx = ox - n.x, rz = oz - n.z, ahead = rx * fx + rz * fz, side = Math.abs(rx * -fz + rz * fx); return ahead > 0 && ahead < 9 && side < 2.4; };
-    if (Math.hypot(car.x - n.x, car.z - n.z) > 4 && chk(car.x, car.z)) blocked = true;
+    if ((onFoot || Math.hypot(car.x - n.x, car.z - n.z) > 4) && chk(car.x, car.z)) blocked = true;
     else for (const m of npcs) if (m !== n && chk(m.x, m.z)) { blocked = true; break; }
     n.v += ((blocked ? 0 : n.vmax) - n.v) * Math.min(1, dt * (blocked ? 4 : 0.8));
     n.t += n.v * dt * n.dir / L;
@@ -1176,7 +1245,7 @@ function findStart() {
 
 // ---------- controlos ----------
 const keys = {};
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyR') Object.assign(car, startPose, { v: 0 }); if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyR') { Object.assign(car, startPose, { v: 0 }); if (onFoot) { dropBox(); onFoot = false; parked = null; pedMesh.visible = false; } } if (e.code === 'KeyF' && !e.repeat) { if (onFoot) enterCar(); else exitCar(); } if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
 addEventListener('keyup', e => { keys[e.code] = false; });
 const down = (...c) => c.some(k => keys[k]);
 
@@ -1193,6 +1262,7 @@ function nearestStreet(x, z) {
 }
 
 function step(dt) {
+  if (onFoot) { stepFoot(dt); return; }
   const fwd = down('KeyW', 'ArrowUp'), back = down('KeyS', 'ArrowDown');
   const left = down('KeyA', 'ArrowLeft'), right = down('KeyD', 'ArrowRight');
   const hand = down('Space');
@@ -1225,11 +1295,11 @@ let camH = 0, streetT = 0;
 function updateCamera(dt, first) {
   camH += (((car.h - camH + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 3.5);
   if (first) camH = car.h;
-  const back = 6 + Math.abs(car.v) * 0.09;
+  const back = onFoot ? 3.6 : 6 + Math.abs(car.v) * 0.09;
   const tx = car.x - Math.sin(camH) * back, tz = car.z - Math.cos(camH) * back;
-  if (first) camPos.set(tx, car.y + 2.8, tz); else camPos.lerp(new THREE.Vector3(tx, car.y + 2.8 + Math.abs(car.v) * 0.02, tz), Math.min(1, dt * 6));
+  if (first) camPos.set(tx, car.y + (onFoot ? 2.3 : 2.8), tz); else camPos.lerp(new THREE.Vector3(tx, car.y + (onFoot ? 2.3 : 2.8 + Math.abs(car.v) * 0.02), tz), Math.min(1, dt * 6));
   camera.position.copy(camPos);
-  camLook.set(car.x + Math.sin(car.h) * 4, car.y + 1.2, car.z + Math.cos(car.h) * 4);
+  camLook.set(car.x + Math.sin(car.h) * 4, car.y + (onFoot ? 1.3 : 1.2), car.z + Math.cos(car.h) * 4);
   camera.lookAt(camLook);
   if (topCam) { camera.position.set(car.x, car.y + topCam, car.z + 0.01); camera.lookAt(car.x, car.y, car.z); }
 }
@@ -1253,7 +1323,7 @@ function updateCamera(dt, first) {
     renderer.setAnimationLoop(now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       step(dt); stepTraffic(dt);
-      { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); }
+      { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, height(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
       updateCamera(dt, false);
       updateTiles(dt);
       $('speed').firstChild.textContent = Math.round(Math.abs(car.v) * 3.6) + ' ';
