@@ -32,7 +32,7 @@
 <div id="speed">0 <small>km/h</small></div>
 <div id="street"></div>
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · R repor carro</div>
-<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles</div>
+<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -120,6 +120,35 @@ async function loadData() {
     } catch (e) { lastErr = e; }
   }
   throw lastErr;
+}
+
+// ---------- edifícios em falta no OSM: Overture Maps (ODbL/CDLA), só os que não vêm do OSM ----------
+async function loadOverture() {
+  const U = 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-11-18.0/buildings.pmtiles';
+  const [{ PMTiles }, { VectorTile }, pbfm] = await Promise.all([
+    import('https://cdn.jsdelivr.net/npm/pmtiles@3.0.5/+esm'), import('https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@1.3.1/+esm'), import('https://cdn.jsdelivr.net/npm/pbf@3.2.1/+esm')]);
+  const Pbf = pbfm.default, pm = new PMTiles(U), Z = 14, n = 2 ** Z;
+  const tx = lon => (lon + 180) / 360 * n, ty = lat => (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n;
+  const x0 = Math.floor(tx(BBOX[1])), x1 = Math.floor(tx(BBOX[3])), y0 = Math.floor(ty(BBOX[2])), y1 = Math.floor(ty(BBOX[0]));
+  const out = []; let id = 9e9;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const t = await pm.getZxy(Z, x, y); if (!t) continue;
+    const L = new VectorTile(new Pbf(new Uint8Array(t.data))).layers.building; if (!L) continue;
+    for (let i = 0; i < L.length; i++) {
+      const f = L.feature(i), pr = f.properties;
+      if (pr['@geometry_source'] === 'OpenStreetMap' || pr.is_underground) continue;
+      let sign = 0;
+      for (const ring of f.loadGeometry()) {
+        let a = 0; for (let k = 0; k < ring.length; k++) { const p = ring[k], q = ring[(k + 1) % ring.length]; a += p.x * q.y - q.x * p.y; }
+        if (!sign) sign = Math.sign(a); if (Math.sign(a) !== sign || ring.length < 3) continue;
+        const geometry = ring.map(pt => { const gx = x + pt.x / L.extent, gy = y + pt.y / L.extent; return { lon: gx / n * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * gy / n))) * 180 / Math.PI }; });
+        geometry.push(geometry[0]);
+        const c = geometry[0]; if (c.lat < BBOX[0] || c.lat > BBOX[2] || c.lon < BBOX[1] || c.lon > BBOX[3]) continue;
+        out.push({ type: 'way', id: id++, tags: { building: pr.class || 'yes' }, geometry });
+      }
+    }
+  }
+  return out;
 }
 
 // ---------- cena ----------
@@ -395,6 +424,9 @@ function build(data) {
           else if (dc < 500) fl = 3 + Math.floor(r * 4);
           else if (dc < 1000) fl = 1 + Math.floor(r * 3);
           else fl = 1 + Math.floor(r * 2);
+          const bc = String(t.building);
+          if (bc === 'apartments') fl = Math.max(fl, 4);
+          else if (/^(garage|garages|shed|carport|roof|hut|cabin|kiosk|greenhouse|barn|stable|service|outbuilding)$/.test(bc)) fl = 1;
           h = fl * 3.2 + 0.8; if (ar > 800) h = Math.max(h, 6.5);
         }
       }
@@ -542,6 +574,21 @@ function build(data) {
   const tints = [0xf5f2ec, 0xf5f2ec, 0xf5f2ec, 0xf1ebdf, 0xf1ebdf, 0xece3d0, 0xe9dcc3, 0xf0e0b8, 0xe6c7b0, 0xdfe6ea].map(c => new THREE.Color(c));
   const terracotta = [0xc2643a, 0xb85a34, 0xcc7048, 0xae5232].map(c => new THREE.Color(c));
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const obbQuad = p => {
+    if (p.length > 10) return null;
+    let bi = 0, bl = 0; for (let i = 0; i < p.length; i++) { const l = dist(p[i], p[(i + 1) % p.length]); if (l > bl) { bl = l; bi = i; } }
+    if (bl < 2) return null;
+    const a = p[bi], b = p[(bi + 1) % p.length], ux = (b[0] - a[0]) / bl, uz = (b[1] - a[1]) / bl;
+    let mnu = 1e9, mxu = -1e9, mnv = 1e9, mxv = -1e9, ar = 0;
+    for (let i = 0; i < p.length; i++) {
+      const [x, z] = p[i], [x2, z2] = p[(i + 1) % p.length], u = (x - a[0]) * ux + (z - a[1]) * uz, v = -(x - a[0]) * uz + (z - a[1]) * ux;
+      mnu = Math.min(mnu, u); mxu = Math.max(mxu, u); mnv = Math.min(mnv, v); mxv = Math.max(mxv, v); ar += x * z2 - x2 * z;
+    }
+    const box = (mxu - mnu) * (mxv - mnv); ar = Math.abs(ar) / 2;
+    if (box < 8 || box > 600 || ar / box < 0.82) return null;
+    const P = (u, v) => [a[0] + u * ux - v * uz, a[1] + u * uz + v * ux];
+    return [P(mnu, mnv), P(mxu, mnv), P(mxu, mxv), P(mnu, mxv)];
+  };
   const roofColor = b => {
     const def = terracotta[Math.floor(hash(b.id + 7) * terracotta.length)];
     if (!orthoPix) return def;
@@ -589,8 +636,9 @@ function build(data) {
         for (let k = 0; k < 6; k++) W.c.push(tint.r, tint.g, tint.b);
       }
       const roofTri = (a, ay, bb, by, c, cy) => { R.p.push(a[0], ay, a[1], bb[0], by, bb[1], c[0], cy, c[1]); for (let k = 0; k < 3; k++) R.c.push(rc.r, rc.g, rc.b); };
-      if (p.length === 4 && b.h < 14) {
-        const q = dist(p[0], p[1]) < dist(p[1], p[2]) ? [p[1], p[2], p[3], p[0]] : p;
+      const qd = p.length === 4 ? p : obbQuad(p);
+      if (qd && b.h < (p.length === 4 ? 14 : 11)) {
+        const q = dist(qd[0], qd[1]) < dist(qd[1], qd[2]) ? [qd[1], qd[2], qd[3], qd[0]] : qd;
         const [A, B, C, D] = q, R1 = [(A[0] + D[0]) / 2, (A[1] + D[1]) / 2], R2 = [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2];
         const rh = Math.min(2.0, 0.22 * dist(B, C)), ty = top + rh, vt = (top - hmin) / 3.2;
         roofTri(A, top, B, top, R2, ty); roofTri(A, top, R2, ty, R1, ty);
@@ -817,9 +865,10 @@ function updateCamera(dt, first) {
 // ---------- arranque ----------
 (async () => {
   try {
-    const [data] = await Promise.all([loadData(), loadDEM().catch(err => console.warn('sem relevo', err)), loadOrtho()]);
+    const [data, ovt] = await Promise.all([loadData(), loadOverture().catch(err => { console.warn('overture', err); return []; }), loadDEM().catch(err => console.warn('sem relevo', err)), loadOrtho()]);
     setMsg('A construir a vila…');
     await new Promise(r => setTimeout(r, 30));
+    if (ovt && ovt.length) data.elements = data.elements.concat(ovt);
     buildTerrain(); build(data);
     if (!roads.length) throw new Error('sem estradas nos dados');
     buildMinimap(); buildTrees(); findStart(); updateCamera(0, true);
