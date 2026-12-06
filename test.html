@@ -1584,6 +1584,7 @@ function driveChase(c, dt, vmax, turn, stopD) {
   const nx = c.x + Math.sin(c.h) * c.v * dt, nz = c.z + Math.cos(c.h) * c.v * dt;
   if (hitsBuilding(nx, nz) || hitsBuilding(c.x + Math.sin(c.h) * (c.v * dt + 2.5), c.z + Math.cos(c.h) * (c.v * dt + 2.5))) { c.v *= 0.2; c.stuck += dt; c.h += dt * 1.4; }
   else { c.x = nx; c.z = nz; c.stuck = Math.max(0, c.stuck - dt); }
+  c.pt = (c.pt || 0) + dt; if (c.pt > 4) { if (Math.hypot(c.x - (c.px ?? 1e9), c.z - (c.pz ?? 1e9)) < 3 && d > stopD + 5) c.stuck = 99; c.px = c.x; c.pz = c.z; c.pt = 0; }
   c.mesh.position.set(c.x, height(c.x, c.z) + 0.05, c.z); c.mesh.rotation.y = c.h;
   return d;
 }
