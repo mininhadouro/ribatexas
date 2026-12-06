@@ -39,8 +39,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------- configuração ----------
-const LAT0 = 39.1597, LON0 = -8.7936;          // centro do Cartaxo
-const DLAT = 0.0105, DLON = 0.0135;            // meia-caixa (~2.3 km x 2.3 km)
+const LAT0 = 39.1565, LON0 = -8.7905;          // centro do Cartaxo
+const DLAT = 0.0140, DLON = 0.0160;            // meia-caixa (~2.3 km x 2.3 km)
 const BBOX = [LAT0 - DLAT, LON0 - DLON, LAT0 + DLAT, LON0 + DLON];
 const KX = 111320 * Math.cos(LAT0 * Math.PI / 180), KZ = 110574;
 const proj = (lat, lon) => [(lon - LON0) * KX, -(lat - LAT0) * KZ];
@@ -95,7 +95,7 @@ const setMsg = (t, retry) => {
 // ---------- dados OSM ----------
 async function loadData() {
   try { const r = await fetch('cartaxo.json'); if (r.ok) return await r.json(); } catch (e) {}
-  const key = 'ribatexas-osm-v2';
+  const key = 'ribatexas-osm-v3';
   try { const c = localStorage.getItem(key); if (c) return JSON.parse(c); } catch (e) {}
   const bb = BBOX.join(',');
   const hw = '^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$';
@@ -972,11 +972,12 @@ const car = { x: 0, z: 0, h: 0, v: 0, steer: 0, y: 0, pitch: 0 };
 let startPose = { x: 0, z: 0, h: 0 };
 function findStart() {
   let best = null, bd = 1e9;
+  const [sx, sz] = proj(39.1597, -8.7936);
   for (const r of roads) if (r.rank >= 1) for (let i = 0; i < r.pts.length - 1; i++) {
-    const [x, z] = r.pts[i], d = Math.hypot(x, z);
+    const [x, z] = r.pts[i], d = Math.hypot(x - sx, z - sz);
     if (d < bd) { bd = d; best = { x, z, h: Math.atan2(r.pts[i + 1][0] - x, r.pts[i + 1][1] - z) }; }
   }
-  if (!best) for (const r of roads) { const [x, z] = r.pts[0]; const d = Math.hypot(x, z); if (d < bd) { bd = d; best = { x, z, h: 0 }; } }
+  if (!best) for (const r of roads) { const [x, z] = r.pts[0]; const d = Math.hypot(x - sx, z - sz); if (d < bd) { bd = d; best = { x, z, h: 0 }; } }
   startPose = best || { x: 0, z: 0, h: 0 };
   Object.assign(car, startPose, { v: 0, steer: 0 });
   car.y = height(car.x, car.z);
