@@ -1644,7 +1644,7 @@ function stepTanks(dt) {
       explode(end.x, end.y, end.z, true);
       if (hit) hurt(32); else if (Math.hypot(end.x - car.x, end.z - car.z) < 6) hurt(12);
     }
-    if (d < 4.2 && c.hitT <= 0) { if (onFoot) hurt(100); else { hurt(25); car.v *= 0.5; c.hitT = 1.5; const k = (4.2 - d) / (d || 1); car.x += dx * k; car.z += dz * k; } }
+    if (d < 4.2 && c.hitT <= 0 && Math.abs(c.v) > 1.5) { if (onFoot) hurt(100); else { hurt(25); car.v *= 0.5; c.hitT = 1.5; const k = (4.2 - d) / (d || 1); car.x += dx * k; car.z += dz * k; } }
   }
 }
 function resetWanted() {
