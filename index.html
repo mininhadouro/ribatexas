@@ -38,7 +38,7 @@
 <div id="stars" style="position:fixed;top:64px;left:50%;transform:translateX(-50%);font:700 30px system-ui;letter-spacing:6px;text-shadow:0 2px 4px #000;z-index:5;pointer-events:none"></div>
 <div id="dead" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;font:800 64px system-ui;color:#efe6d6;background:rgba(80,0,0,.45);letter-spacing:4px;z-index:7;pointer-events:none">MORRESTE</div>
 <div id="street"></div>
-<div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★)</div>
+<div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★) · F rouba viaturas e tanques · no tanque: clique/E dispara · vinho recupera vida</div>
 <div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0)</div>
 
 <script type="module">
@@ -1166,7 +1166,10 @@ function enterCar() {
     dropBox(); Object.assign(car, { x: parked.x, z: parked.z, h: parked.h, v: 0, steer: 0 }); parked = null; onFoot = false; pedMesh.visible = false; return;
   }
   let best = null, bd = 4.8;
+  let kind = 'npc';
   for (const n of npcs) { const d = Math.hypot(n.x - car.x, n.z - car.z); if (d < bd) { bd = d; best = n; } }
+  for (const c of pcars) if (c.on) { const d = Math.hypot(c.x - car.x, c.z - car.z); if (d < bd) { bd = d; best = c; kind = 'police'; } }
+  for (const c of tanks) if (c.on) { const d = Math.hypot(c.x - car.x, c.z - car.z) - 1.5; if (d < bd) { bd = d; best = c; kind = 'tank'; } }
   if (!best) return;
   // o carro que deixaste fica estacionado onde estava
   if (parked) {
@@ -1174,8 +1177,10 @@ function enterCar() {
     for (const ch of carMesh.children) left.add(ch.clone(true));
     left.position.copy(carMesh.position); left.rotation.copy(carMesh.rotation); scene.add(left);
   }
-  carMesh.clear(); const model = best.mesh.children[0]; carMesh.add(model);
-  scene.remove(best.mesh); npcs.splice(npcs.indexOf(best), 1);
+  carMesh.clear();
+  if (kind === 'npc') { const model = best.mesh.children[0]; carMesh.add(model); scene.remove(best.mesh); npcs.splice(npcs.indexOf(best), 1); }
+  else { if (best.turret) best.turret.rotation.y = 0; while (best.mesh.children.length) carMesh.add(best.mesh.children[0]); scene.remove(best.mesh); stealVeh(best, kind); }
+  player.veh = kind === 'npc' ? null : kind; player.lights = kind === 'police' ? best : null;
   Object.assign(car, { x: best.x, z: best.z, h: best.h, v: Math.min(best.v, 8), steer: 0 });
   parked = null; onFoot = false; pedMesh.visible = false;
 }
@@ -1363,6 +1368,7 @@ function witness(x, z, src) {
 }
 function kill(p, noHeat) {
   if (!noHeat) addHeat(p.cop ? 2 : p.hostile ? 0.5 : 1);
+  dropLoot(p);
   p.state = 'dead'; p.deadT = 0; p.hostile = false; p.aim = false; p.fall = 0; if (p.rev) p.rev.visible = false;
   p.mixer.stopAllAction(); p.cur = ''; if (p.acts.death) setAct(p, 'death', 0.05);
   witness(p.x, p.z, p);
@@ -1376,6 +1382,7 @@ function bang(vol) {
   } catch (e) {}
 }
 function hurt(n) {
+  if (!onFoot && player.veh === 'tank') n *= 0.25;
   if (player.dead > 0) return;
   player.hp = Math.max(0, player.hp - n); player.hurtA = 0.8;
   if (player.hp <= 0) { player.dead = 3.5; $('dead').style.display = 'flex'; for (const p of peds) if (p.hostile) calm(p); }
@@ -1439,7 +1446,7 @@ function stepPeds(dt) {
     if (!onFoot && Math.abs(car.v) > 2 && dp < 3.2) {
       const fxh = Math.sin(car.h), fzh = Math.cos(car.h), lz = -(dxp * fxh + dzp * fzh), lx = -(dxp * -fzh + dzp * fxh);
       if (Math.abs(lz) < 2.5 && Math.abs(lx) < 1.3) {
-        if (Math.abs(car.v) > 6) { kill(p); car.v *= 0.85; continue; }
+        if (Math.abs(car.v) > (player.veh === 'tank' ? 2.5 : 6)) { kill(p); if (player.veh !== 'tank') car.v *= 0.85; continue; }
         p.x -= dxp / (dp || 1) * 0.8; p.z -= dzp / (dp || 1) * 0.8; anger(p);
       }
     }
@@ -1552,23 +1559,25 @@ function retireVeh(c) { c.on = false; c.mesh.visible = false; }
 async function buildPolice() {
   try {
     const src = await loadCar('police');
-    for (let k = 0; k < 4; k++) {
+    makePCar = () => {
       const g = carInstance(src, null), grp = new THREE.Group(); grp.add(g);
       const mk = col => new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.32), new THREE.MeshBasicMaterial({ color: col }));
       const l1 = mk(0xff2020), l2 = mk(0x2060ff); l1.position.set(-0.28, 1.62, 0); l2.position.set(0.28, 1.62, 0); grp.add(l1, l2);
       grp.visible = false; scene.add(grp); pcars.push({ mesh: grp, l1, l2, on: false, x: 0, z: 0, h: 0, v: 0, stuck: 0, dropT: 0, hitT: 0 });
-    }
+    };
+    for (let k = 0; k < 4; k++) makePCar();
   } catch (err) { console.warn('viaturas', err); }
   try {
     const mkGeo = m => { const pos = new Float32Array(m.v.length); for (let i = 0; i < pos.length; i++) pos[i] = m.v[i] / 1000; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(m.i); const n = g.toNonIndexed(); n.computeVertexNormals(); return n; };
     const bodyCols = [0x56603a, 0x1c1c18, 0x2a2a2a], gunCols = [0x4f5a34, 0x111111, 0x353f26];
-    for (let k = 0; k < 2; k++) {
+    makeTank = () => {
       const grp = new THREE.Group(), inner = new THREE.Group(), hull = new THREE.Group(), turret = new THREE.Group();
       TANK.b.forEach((m, i) => hull.add(new THREE.Mesh(mkGeo(m), new THREE.MeshLambertMaterial({ color: bodyCols[i] }))));
       TANK.g.forEach((m, i) => turret.add(new THREE.Mesh(mkGeo(m), new THREE.MeshLambertMaterial({ color: gunCols[i] }))));
       inner.add(hull, turret); inner.rotation.y = Math.PI; inner.scale.set(11.5, 12.5, 14); grp.add(inner);
       grp.visible = false; scene.add(grp); tanks.push({ mesh: grp, turret, on: false, x: 0, z: 0, h: 0, v: 0, stuck: 0, hitT: 0, fireT: 3, ty: 0 });
-    }
+    };
+    for (let k = 0; k < 2; k++) makeTank();
   } catch (err) { console.warn('tanques', err); }
 }
 // perseguição simples: vira para o jogador, evita edifícios com sondas à frente
@@ -1635,7 +1644,7 @@ function stepTanks(dt) {
       explode(end.x, end.y, end.z, true);
       if (hit) hurt(32); else if (Math.hypot(end.x - car.x, end.z - car.z) < 6) hurt(12);
     }
-    if (d < 4.2 && c.hitT <= 0) { if (onFoot) hurt(100); else { hurt(25); car.v *= 0.5; c.hitT = 1.5; const k = (4.2 - d) / (d || 1); car.x += dx * k; car.z += dz * k; } }
+    if (d < 4.2 && c.hitT <= 0 && Math.abs(c.v) > 1.5) { if (onFoot) hurt(100); else { hurt(25); car.v *= 0.5; c.hitT = 1.5; const k = (4.2 - d) / (d || 1); car.x += dx * k; car.z += dz * k; } }
   }
 }
 function resetWanted() {
@@ -1677,6 +1686,96 @@ function starsHud() {
   $('stars').innerHTML = h;
 }
 window.__wanted = wanted; window.__pcars = pcars; window.__tanks = tanks; window.__addHeat = addHeat;
+// ---------- roubar viaturas/tanques, canhão e vinho (vida) ----------
+let makePCar = null, makeTank = null, cannonT = 0;
+const pickups = [];
+const PICK = { glass: { heal: 15, col: 0xc0203f, label: 'Copo de vinho' }, bottle: { heal: 50, col: 0x3c9a3c, label: 'Garrafa de vinho' }, bib: { heal: 100, col: 0xf0b040, label: 'Bag in box de vinho' } };
+function mkPickItem(kind) {
+  const g = new THREE.Group(), L = (pts, mat, seg) => new THREE.Mesh(new THREE.LatheGeometry(pts.map(([a, b]) => new THREE.Vector2(a, b)), seg || 16), mat);
+  const wine = new THREE.MeshLambertMaterial({ color: 0x7a0f24, emissive: 0x3a0610 });
+  if (kind === 'glass') {
+    const glass = new THREE.MeshLambertMaterial({ color: 0xe6f3f7, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+    g.add(L([[0, 0.105], [0.028, 0.11], [0.05, 0.125], [0.062, 0.16], [0.058, 0.215]], glass));
+    g.add(L([[0, 0.108], [0.026, 0.112], [0.047, 0.127], [0.056, 0.155], [0, 0.155]], wine));
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.1, 6), glass); stem.position.y = 0.055; g.add(stem);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.042, 0.006, 16), glass); base.position.y = 0.003; g.add(base);
+    g.scale.setScalar(2.8);
+  } else if (kind === 'bottle') {
+    g.add(L([[0, 0], [0.045, 0], [0.045, 0.2], [0.036, 0.232], [0.016, 0.255], [0.014, 0.3], [0.016, 0.31], [0, 0.31]], new THREE.MeshLambertMaterial({ color: 0x1d4a26, emissive: 0x06140a })));
+    const lab = new THREE.Mesh(new THREE.CylinderGeometry(0.0458, 0.0458, 0.085, 16, 1, true), new THREE.MeshLambertMaterial({ color: 0xeadfc4 })); lab.position.y = 0.1; g.add(lab);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.04, 10), wine); cap.position.y = 0.295; g.add(cap);
+    g.scale.setScalar(2.3);
+  } else {
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.13), new THREE.MeshLambertMaterial({ color: 0xc49a62 })); box.position.y = 0.1; g.add(box);
+    const lab = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.11, 0.004), new THREE.MeshLambertMaterial({ color: 0x8a1530, emissive: 0x2a0410 })); lab.position.set(0, 0.12, 0.066); g.add(lab);
+    const lab2 = lab.clone(); lab2.position.z = -0.066; g.add(lab2);
+    const tap = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.035, 8), new THREE.MeshLambertMaterial({ color: 0x151515 })); tap.rotation.x = Math.PI / 2; tap.position.set(0.07, 0.03, 0.08); g.add(tap);
+    const hnd = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.02), new THREE.MeshLambertMaterial({ color: 0x7a5a36 })); hnd.position.set(0, 0.205, 0); g.add(hnd);
+    g.scale.setScalar(2.1);
+  }
+  return g;
+}
+function spawnPickup(kind, x, z) {
+  const g = new THREE.Group(), item = mkPickItem(kind);
+  const halo = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.7, 24), new THREE.MeshBasicMaterial({ color: PICK[kind].col, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }));
+  halo.rotation.x = -Math.PI / 2; halo.position.y = 0.06; g.add(halo, item); scene.add(g);
+  pickups.push({ kind, x, z, g, item, t: 60 });
+}
+function dropLoot(p) {
+  const r = Math.random, out = [];
+  if (p.mil) { if (r() < 0.5) out.push('bottle'); if (r() < 0.15) out.push('bib'); }
+  else if (p.cop) { if (r() < 0.1) out.push('bottle'); else if (r() < 0.3) out.push('glass'); }
+  else if (p.texan) { if (r() < 0.3) out.push('glass'); }
+  out.forEach((k, i) => spawnPickup(k, p.x + i * 0.9, p.z + i * 0.6));
+}
+function toast(t) {
+  let d = $('toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; d.style.cssText = 'position:fixed;left:50%;top:38%;transform:translateX(-50%);font:700 22px system-ui;color:#ffe3ea;text-shadow:0 2px 5px #000;z-index:8;pointer-events:none;transition:opacity .6s'; document.body.appendChild(d); }
+  d.textContent = t; d.style.opacity = 1; clearTimeout(d._t); d._t = setTimeout(() => { d.style.opacity = 0; }, 1600);
+}
+function stepPickups(dt) {
+  cannonT = Math.max(0, cannonT - dt);
+  const now = performance.now() / 1000;
+  if (!onFoot && player.lights) { const f = Math.floor(now * 5.5) % 2; player.lights.l1.material.color.setHex(f ? 0xff2020 : 0x3a0000); player.lights.l2.material.color.setHex(f ? 0x00103a : 0x2060ff); }
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const k = pickups[i]; k.t -= dt;
+    k.g.position.set(k.x, height(k.x, k.z), k.z); k.item.position.y = 0.3 + Math.sin(now * 3 + i) * 0.08; k.item.rotation.y += dt * 1.8;
+    k.g.visible = k.t > 8 || Math.floor(now * 5) % 2 === 0;
+    const d = Math.hypot(car.x - k.x, car.z - k.z), P = PICK[k.kind];
+    let take = player.dead <= 0 && d < (onFoot ? 1.6 : 3.2) && player.hp < 100;
+    if (take) { player.hp = Math.min(100, player.hp + P.heal); toast('+' + P.heal + '% vida · ' + P.label); }
+    if (take || k.t <= 0) { scene.remove(k.g); k.g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); pickups.splice(i, 1); }
+  }
+}
+function stealVeh(c, kind) {
+  const arr = kind === 'tank' ? tanks : pcars; arr.splice(arr.indexOf(c), 1);
+  if (kind === 'tank') { c.turret.rotation.y = 0; if (makeTank) makeTank(); } else if (makePCar) makePCar();
+  addHeat(kind === 'tank' ? 2 : 1);
+}
+function fireCannon() {
+  if (onFoot || player.veh !== 'tank' || cannonT > 0 || player.dead > 0) return;
+  cannonT = 1.6;
+  const fx = Math.sin(car.h), fz = Math.cos(car.h); let ex = car.x + fx * 4, ez = car.z + fz * 4;
+  for (let d = 4; d < 160; d += 1.5) {
+    ex = car.x + fx * d; ez = car.z + fz * d;
+    if (hitsBuilding(ex, ez)) break;
+    let hit = false;
+    for (const p of peds) if (!p.gone && p.state !== 'dead' && Math.hypot(p.x - ex, p.z - ez) < 1.5) { hit = true; break; }
+    if (!hit) for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - ex, c.z - ez) < 3) { hit = true; break; }
+    if (!hit) for (const n of npcs) if (Math.hypot(n.x - ex, n.z - ez) < 2.5) { hit = true; break; }
+    if (hit) break;
+  }
+  const gy = height(ex, ez), mz = new THREE.Vector3(car.x + fx * 3.4, car.y + 2.7, car.z + fz * 3.4), end = new THREE.Vector3(ex, gy + 1, ez);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mz, end]), tracerMat); scene.add(line); fxList().push({ o: line, t: 0.12 });
+  const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.copy(end); fl.scale.setScalar(8); scene.add(fl); fxList().push({ o: fl, t: 0.35 });
+  bang(1);
+  for (const p of peds) if (!p.gone && p.state !== 'dead' && Math.hypot(p.x - ex, p.z - ez) < 6) kill(p);
+  for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - ex, c.z - ez) < 6) { retireVeh(c); addHeat(1.5); }
+  noise(ex, ez, 40);
+}
+function fxList() { return fx; }
+addEventListener('mousedown', e => { if (e.button === 0) fireCannon(); });
+addEventListener('keydown', e => { if (e.code === 'KeyE' && !e.repeat) fireCannon(); });
+window.__pickups = pickups; window.__spawnPickup = spawnPickup; window.__player = player;
 const errSeen = new Set();
 function reportErr(where, e) {
   const msg = where + ': ' + (e && e.message || e); if (errSeen.has(msg)) return; errSeen.add(msg); console.error(where, e);
@@ -1893,7 +1992,7 @@ function step(dt) {
   if (hand) car.v -= Math.sign(car.v) * Math.min(Math.abs(car.v), 28 * dt);
   { const ds = 2, sl = (height(car.x + Math.sin(car.h) * ds, car.z + Math.cos(car.h) * ds) - height(car.x - Math.sin(car.h) * ds, car.z - Math.cos(car.h) * ds)) / (2 * ds); car.v -= 9.81 * sl * 0.5 * dt; }
   car.v *= 1 - 0.02 * dt * 10 * 0.1;
-  car.v = Math.max(-10, Math.min(36, car.v));
+  car.v = player.veh === 'tank' ? Math.max(-4, Math.min(10, car.v)) : Math.max(-10, Math.min(36, car.v));
   const maxSteer = 0.62 / (1 + Math.abs(car.v) * 0.09);
   const target = (left ? 1 : 0) * maxSteer - (right ? 1 : 0) * maxSteer;
   car.steer += (target - car.steer) * Math.min(1, dt * 8);
@@ -1905,7 +2004,8 @@ function step(dt) {
   for (const [lx, lz] of [[0.95, 2.1], [-0.95, 2.1], [0.95, -2.1], [-0.95, -2.1], [0, 2.1], [0, -2.1]]) {
     if (hitsBuilding(nx + lx * c + lz * s, nz - lx * s + lz * c)) { hit = true; break; }
   }
-  if (hit) { car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
+  let hitNow = false; if (hit) { const s0 = Math.sin(car.h), c0 = Math.cos(car.h); for (const [lx, lz] of [[0.95, 2.1], [-0.95, 2.1], [0.95, -2.1], [-0.95, -2.1]]) if (hitsBuilding(car.x + lx * c0 + lz * s0, car.z - lx * s0 + lz * c0)) { hitNow = true; break; } }
+  if (hit && !(hitNow && !hitsBuilding(nx, nz))) { car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
   for (const n of npcs) { const ddx = car.x - n.x, ddz = car.z - n.z, d = Math.hypot(ddx, ddz); if (d < 2.6 && d > 0.01) { const push = Math.min(0.15, 2.6 - d) ; const px = car.x + ddx / d * push, pz = car.z + ddz / d * push; if (!hitsBuilding(px, pz)) { car.x = px; car.z = pz; } const fx = Math.sin(car.h), fz = Math.cos(car.h); if ((-ddx * fx - ddz * fz) / d * Math.sign(car.v || 1) > 0.5 && Math.abs(car.v) > 3) car.v *= 0.97; } }
   const lx = XM - 10, lz = ZM - 10;
   if (Math.abs(car.x) > lx || Math.abs(car.z) > lz) { car.x = Math.max(-lx, Math.min(lx, car.x)); car.z = Math.max(-lz, Math.min(lz, car.z)); car.v *= 0.5; }
@@ -1917,11 +2017,11 @@ function updateCamera(dt, first) {
   if (onFoot && weapon > 0 && !topCam && player.dead <= 0) { aimCamera(dt); return; }
   camH += (((car.h - camH + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 3.5);
   if (first) camH = car.h;
-  const back = onFoot ? 3.6 : 6 + Math.abs(car.v) * 0.09;
+  const tk = !onFoot && player.veh === 'tank', back = onFoot ? 3.6 : tk ? 11 : 6 + Math.abs(car.v) * 0.09;
   const tx = car.x - Math.sin(camH) * back, tz = car.z - Math.cos(camH) * back;
-  if (first) camPos.set(tx, car.y + (onFoot ? 2.3 : 2.8), tz); else camPos.lerp(new THREE.Vector3(tx, car.y + (onFoot ? 2.3 : 2.8 + Math.abs(car.v) * 0.02), tz), Math.min(1, dt * 6));
+  if (first) camPos.set(tx, car.y + (onFoot ? 2.3 : 2.8), tz); else camPos.lerp(new THREE.Vector3(tx, car.y + (onFoot ? 2.3 : tk ? 5.6 : 2.8 + Math.abs(car.v) * 0.02), tz), Math.min(1, dt * 6));
   camera.position.copy(camPos);
-  camLook.set(car.x + Math.sin(car.h) * 4, car.y + (onFoot ? 1.3 : 1.2), car.z + Math.cos(car.h) * 4);
+  camLook.set(car.x + Math.sin(car.h) * (tk ? 10 : 4), car.y + (onFoot ? 1.3 : tk ? 2.2 : 1.2), car.z + Math.cos(car.h) * (tk ? 10 : 4));
   camera.lookAt(camLook);
   if (topCam) { camera.position.set(car.x, car.y + topCam, car.z + 0.01); camera.lookAt(car.x, car.y, car.z); }
 }
@@ -1945,7 +2045,7 @@ function updateCamera(dt, first) {
     renderer.setAnimationLoop(now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (player.dead > 0) { player.dead -= dt; car.v *= 0.9; if (player.dead <= 0) respawnPlayer(); } else step(dt);
-      for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPlayerModel, hud]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
+      for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPickups, stepPlayerModel, hud]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
       { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, height(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
       updateCamera(dt, false); try { stepWeapons(dt); } catch (e) { reportErr('stepWeapons', e); }
       updateTiles(dt);
