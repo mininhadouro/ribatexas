@@ -171,7 +171,7 @@ function carInstance(src, paint) {
 }
 const CAR_COLORS = [0xd9d9d9, 0x1f2933, 0x8d949c, 0xb23a3a, 0x2f4f7a, 0xf1f1f1, 0x5b6b3a, 0x9a7b4f, 0x7a1f1f, 0xc9a227];
 const CAR_MODELS = ['sedan', 'hatchbackSports', 'suv', 'van', 'taxi', 'suvLuxury', 'sedanSports'];
-const npcs = [];
+const npcs = []; let ends = [];
 
 // ---------- cena ----------
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
@@ -1119,7 +1119,7 @@ function buildTraffic() {
   const cand = roads.filter(r => r.rank >= 1 && r.w >= 6.5 && r.pts.length >= 2);
   if (!cand.length) return;
   const dense = r => densify(r.pts, 4);
-  const ends = cand.map(r => { const p = dense(r); return { r, p, a: p[0], b: p[p.length - 1] }; });
+  ends = cand.map(r => { const p = dense(r); return { r, p, a: p[0], b: p[p.length - 1] }; });
   const N = 34;
   Promise.all(['sedan', 'hatchbackSports', 'suv', 'van', 'taxi', 'suvLuxury'].map(loadCar)).then(srcs => {
     for (let k = 0; k < N; k++) {
