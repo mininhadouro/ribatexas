@@ -32,11 +32,12 @@
 <div id="speed">0 <small>km/h</small></div>
 <div id="street"></div>
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · R repor carro</div>
-<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0)</div>
+<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0)</div>
 
 <script type="module">
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 // ---------- configuração ----------
 const LAT0 = 39.1565, LON0 = -8.7905;          // centro do Cartaxo
@@ -155,6 +156,22 @@ async function loadOverture() {
   }
   return out;
 }
+
+// ---------- modelos de carros (Kenney Car Kit, CC0) ----------
+const CAR_BASE = 'https://cdn.jsdelivr.net/gh/kidscancode/3d_car_sphere@cabc5c0019e68913012fc41d7b2ded6dcef3be31/assets/kenney_car_kit/';
+const CAR_S = 1.65, carCache = new Map();
+function loadCar(name) {
+  if (!carCache.has(name)) carCache.set(name, new Promise((res, rej) => new GLTFLoader().load(CAR_BASE + name + '.glb', g => { g.scene.traverse(o => { if (o.isMesh && o.material && 'metalness' in o.material) { o.material.metalness = 0; o.material.roughness = 0.85; } }); res(g.scene); }, undefined, rej)));
+  return carCache.get(name);
+}
+function carInstance(src, paint) {
+  const g = new THREE.Group(), m = src.clone(true); m.rotation.y = Math.PI; m.scale.setScalar(CAR_S);
+  if (paint != null) m.traverse(o => { if (o.isMesh && /^paint/.test(o.material.name)) { o.material = o.material.clone(); o.material.color.setHex(paint); } });
+  g.add(m); return g;
+}
+const CAR_COLORS = [0xd9d9d9, 0x1f2933, 0x8d949c, 0xb23a3a, 0x2f4f7a, 0xf1f1f1, 0x5b6b3a, 0x9a7b4f, 0x7a1f1f, 0xc9a227];
+const CAR_MODELS = ['sedan', 'hatchbackSports', 'suv', 'van', 'taxi', 'suvLuxury', 'sedanSports'];
+const npcs = [];
 
 // ---------- cena ----------
 const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true });
@@ -806,7 +823,19 @@ function build(data) {
       return best;
     };
     const clip = (p, nx, nz, c) => { const out = []; for (let i = 0; i < p.length; i++) { const A = p[i], B = p[(i + 1) % p.length], da = A[0] * nx + A[1] * nz - c, db = B[0] * nx + B[1] * nz - c; if (da <= 0) out.push(A); if ((da < 0) !== (db < 0) && da !== db) { const t = da / (da - db); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); } } return out; };
-    const mk = (id, p, fl, flat, hh) => { const [minx, maxx, minz, maxz] = bbox(p); return { id, pts: p, h: hh || fl * 3.2 + 0.8, flat, minx, maxx, minz, maxz }; };
+    const mk = (id, p, fl, flat, hh, sid) => { const [minx, maxx, minz, maxz] = bbox(p); return { id, sid, pts: p, h: hh || fl * 3.2 + 0.8, flat, minx, maxx, minz, maxz }; };
+    const CEN = proj(39.1590, -8.7915);
+    { // remover edifícios sobrepostos: o menor cujo centro cai dentro de um maior
+      const ar = buildings.map(b => area(b.pts)), idx = buildings.map((_, i) => i).sort((a, b) => ar[b] - ar[a]), C = 60, grid = new Map(), keepL = [];
+      for (const i of idx) {
+        const b = buildings[i]; let cx = 0, cz = 0; for (const [x, z] of b.pts) { cx += x; cz += z; } cx /= b.pts.length; cz /= b.pts.length;
+        let drop = false; const gx = Math.floor(cx / C), gz = Math.floor(cz / C);
+        for (let a = -1; a <= 1 && !drop; a++) for (let c = -1; c <= 1 && !drop; c++) { const l = grid.get((gx + a) + ',' + (gz + c)); if (l) for (const q of l) if (cx > q.minx && cx < q.maxx && cz > q.minz && cz < q.maxz && inPoly(cx, cz, q.pts)) { drop = true; break; } }
+        if (!drop) { keepL.push(b); const k = gx + ',' + gz; (grid.get(k) || grid.set(k, []).get(k)).push(b); }
+      }
+      console.log('sobrepostos removidos', buildings.length - keepL.length); window.__dup = buildings.length - keepL.length;
+      buildings.length = 0; keepL.forEach(b => buildings.push(b));
+    }
     const det = detectRoofs(buildings.map(b => b.pts), roads);
     det.forEach((p, k) => { const [minx, maxx, minz, maxz] = bbox(p); buildings.push({ id: 8e9 + k, pts: p, h: 0, tagged: false, bc: 'yes', minx, maxx, minz, maxz }); });
     const out = [], cnt = { casa: 0, terraco: 0, bloco: 0, armazem: 0, tag: 0, detetados: det.length, verdes: 0 };
@@ -834,8 +863,11 @@ function build(data) {
           k++; u = u1;
           if (q.length < 3 || area(q) < 12) continue;
           const id = b.id * 31 + k, rq = roofStat(q), h1 = hash(id);
-          if (rq.red > 0.35) { out.push(mk(id, q, h1 < 0.2 ? 1 : h1 < 0.8 ? 2 : 3, false)); cnt.casa++; }
-          else { out.push(mk(id, q, h1 < 0.55 ? 1 : 2, true)); cnt.terraco++; }
+          const dcen = Math.hypot(o.ux * 0 + (q[0][0] - CEN[0]), q[0][1] - CEN[1]), rb = hash(b.id * 5 + 1);
+          const base = dcen < 450 ? (rb < 0.55 ? 2 : 3) : dcen < 900 ? (rb < 0.55 ? 1 : 2) : (rb < 0.8 ? 1 : 2);
+          const fl2 = Math.max(1, Math.min(4, base + (h1 < 0.18 ? -1 : h1 > 0.88 ? 1 : 0)));
+          if (rq.red > 0.35) { out.push(mk(id, q, fl2, false, 0, b.id)); cnt.casa++; }
+          else { out.push(mk(id, q, Math.min(fl2, 2), true, 0, b.id)); cnt.terraco++; }
         }
       }
     }
@@ -866,7 +898,7 @@ function build(data) {
       for (const [x, z] of p) { const q = height(x, z); hmin = Math.min(hmin, q); hmax = Math.max(hmax, q); }
       const y0 = hmin - 1, top = hmax + b.h, gTop = Math.min(top, hmin + 4.0);
       const r1 = hash(b.id + 3), r2 = hash(b.id + 5), gv = Math.floor(hash(b.id + 9) * 3), br = 0.94 + hash(b.id + 11) * 0.1;
-      const si = fl >= 5 ? (r1 < 0.5 ? 6 : 7) : (fl === 4 && r1 < 0.45) ? (r1 < 0.22 ? 6 : 7) : TRAD[Math.floor(r2 * TRAD.length)];
+      const si = fl >= 5 ? (r1 < 0.5 ? 6 : 7) : (fl === 4 && r1 < 0.45) ? (r1 < 0.22 ? 6 : 7) : TRAD[Math.floor((b.sid && hash(b.id + 2) < 0.7 ? hash(b.sid + 5) : r2) * TRAD.length)];
       const S = STYLES[si], gm = WG[si * 3 + gv], um = WU[si];
       let acc = 0;
       for (let i = 0; i < p.length; i++) {
@@ -975,20 +1007,40 @@ function buildStreetProps() {
   }
   const cars = parkedSpots.filter(([x, z]) => !hitsBuilding(x, z));
   if (cars.length) {
-    const body = new THREE.InstancedMesh(new THREE.BoxGeometry(1.7, 0.7, 3.9), new THREE.MeshLambertMaterial({ color: 0xffffff }), cars.length);
-    const cab = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.5, 2.0), new THREE.MeshLambertMaterial({ color: 0x20262e }), cars.length);
     const palette = [0xd9d9d9, 0x1f2933, 0x8d949c, 0xb23a3a, 0x2f4f7a, 0xf1f1f1, 0x5b6b3a, 0x9a7b4f];
+    const boxes = () => {
+      const body = new THREE.InstancedMesh(new THREE.BoxGeometry(1.7, 0.7, 3.9), new THREE.MeshLambertMaterial({ color: 0xffffff }), cars.length);
+      const cab = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.5, 2.0), new THREE.MeshLambertMaterial({ color: 0x20262e }), cars.length);
+      cars.forEach(([x, z, h], i) => {
+        const gy = height(x, z) + 0.3; o.scale.set(1, 1, 1); o.rotation.set(0, h, 0);
+        o.position.set(x, gy + 0.55, z); o.updateMatrix(); body.setMatrixAt(i, o.matrix);
+        o.position.set(x, gy + 1.15, z); o.updateMatrix(); cab.setMatrixAt(i, o.matrix);
+        body.setColorAt(i, col.setHex(palette[Math.floor(Math.random() * palette.length)]));
+      });
+      scene.add(body, cab);
+    };
+    const groups = CAR_MODELS.map(() => []);
     cars.forEach(([x, z, h], i) => {
-      const gy = height(x, z) + 0.3; o.scale.set(1, 1, 1); o.rotation.set(0, h, 0);
-      o.position.set(x, gy + 0.55, z); o.updateMatrix(); body.setMatrixAt(i, o.matrix);
-      o.position.set(x, gy + 1.15, z); o.updateMatrix(); cab.setMatrixAt(i, o.matrix);
-      body.setColorAt(i, col.setHex(palette[Math.floor(Math.random() * palette.length)]));
+      groups[Math.floor(hash(i * 7 + 3) * CAR_MODELS.length)].push([x, z, h]);
       const c = Math.cos(h), s = Math.sin(h), pts = [[-0.9, -2], [0.9, -2], [0.9, 2], [-0.9, 2]].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
       const b = { id: 0, pts, h: 1.5, minx: Math.min(...pts.map(p => p[0])), maxx: Math.max(...pts.map(p => p[0])), minz: Math.min(...pts.map(p => p[1])), maxz: Math.max(...pts.map(p => p[1])) };
       for (let cx = Math.floor(b.minx / CELL); cx <= Math.floor(b.maxx / CELL); cx++)
         for (let cz = Math.floor(b.minz / CELL); cz <= Math.floor(b.maxz / CELL); cz++) { const k = cx + ',' + cz; (cells.get(k) || cells.set(k, []).get(k)).push(b); }
     });
-    scene.add(body, cab);
+    Promise.all(CAR_MODELS.map((n, gi) => groups[gi].length ? loadCar(n).then(src => {
+      src.updateMatrixWorld(true);
+      const parts = []; src.traverse(m => { if (m.isMesh) parts.push(m); });
+      const mat4 = new THREE.Matrix4(), cl = new THREE.Color();
+      for (const m of parts) {
+        const isPaint = /^paint/.test(m.material.name), mt = m.material.clone(); if (isPaint) mt.color.setHex(0xffffff);
+        const im = new THREE.InstancedMesh(m.geometry.clone().applyMatrix4(m.matrixWorld), mt, groups[gi].length);
+        groups[gi].forEach(([x, z, h], i) => {
+          o.position.set(x, height(x, z) + 0.05, z); o.rotation.set(0, h + Math.PI, 0); o.scale.setScalar(CAR_S); o.updateMatrix(); im.setMatrixAt(i, o.matrix);
+          if (isPaint) im.setColorAt(i, cl.setHex(CAR_COLORS[Math.floor(hash(x * 3.1 + z) * CAR_COLORS.length)]));
+        });
+        scene.add(im);
+      }
+    }) : null)).catch(err => { console.warn('modelos de carros', err); boxes(); });
   }
 }
 
@@ -1059,9 +1111,55 @@ const carMesh = new THREE.Group();
   const wm = new THREE.MeshLambertMaterial({ color: 0x111111 });
   for (const [x, z] of [[-1, 1.3], [1, 1.3], [-1, -1.3], [1, -1.3]]) { const w = new THREE.Mesh(wg, wm); w.position.set(x, 0.38, z); carMesh.add(w); }
   scene.add(carMesh);
+  loadCar('sedanSports').then(src => { const m = carInstance(src, 0xc9302c); carMesh.clear(); carMesh.add(m); }).catch(err => console.warn('modelo do jogador', err));
 }
 const car = { x: 0, z: 0, h: 0, v: 0, steer: 0, y: 0, pitch: 0 };
 let startPose = { x: 0, z: 0, h: 0 }, topCam = 0;
+function buildTraffic() {
+  const cand = roads.filter(r => r.rank >= 1 && r.w >= 6.5 && r.pts.length >= 2);
+  if (!cand.length) return;
+  const dense = r => densify(r.pts, 4);
+  const ends = cand.map(r => { const p = dense(r); return { r, p, a: p[0], b: p[p.length - 1] }; });
+  const N = 34;
+  Promise.all(['sedan', 'hatchbackSports', 'suv', 'van', 'taxi', 'suvLuxury'].map(loadCar)).then(srcs => {
+    for (let k = 0; k < N; k++) {
+      const e = ends[Math.floor(hash(k * 13.7 + 1) * ends.length)], p = e.p;
+      if (p.length < 2) continue;
+      const i = Math.floor(hash(k * 5.3 + 2) * (p.length - 1)), dir = hash(k * 2.9 + 4) < 0.5 ? 1 : -1;
+      const g = carInstance(srcs[k % srcs.length], CAR_COLORS[k % CAR_COLORS.length]); scene.add(g);
+      npcs.push({ e, p, i, t: hash(k * 1.7 + 6), dir, v: 0, vmax: 7 + hash(k * 9.1 + 8) * 6, mesh: g, x: p[i][0], z: p[i][1], h: 0, k });
+    }
+  }).catch(err => console.warn('trânsito', err));
+}
+function stepTraffic(dt) {
+  for (const n of npcs) {
+    let { p } = n; const j = n.i + (n.dir > 0 ? 1 : 0);
+    const a = p[n.i], b = p[n.i + 1]; if (!a || !b) { n.i = Math.max(0, Math.min(p.length - 2, n.i)); continue; }
+    const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, fx = dx / L * n.dir, fz = dz / L * n.dir;
+    // travar se houver o jogador ou outro carro à frente
+    let blocked = false;
+    const chk = (ox, oz) => { const rx = ox - n.x, rz = oz - n.z, ahead = rx * fx + rz * fz, side = Math.abs(rx * -fz + rz * fx); return ahead > 0 && ahead < 9 && side < 2.4; };
+    if (chk(car.x, car.z)) blocked = true;
+    else for (const m of npcs) if (m !== n && chk(m.x, m.z)) { blocked = true; break; }
+    n.v += ((blocked ? 0 : n.vmax) - n.v) * Math.min(1, dt * (blocked ? 4 : 0.8));
+    n.t += n.v * dt * n.dir / L;
+    while (n.t >= 1 || n.t < 0) {
+      if (n.t >= 1) { n.t -= 1; n.i++; } else { n.t += 1; n.i--; }
+      if (n.i < 0 || n.i > p.length - 2) {
+        // fim da rua: continuar numa rua ligada ou fazer inversão
+        const endPt = n.i < 0 ? p[0] : p[p.length - 1];
+        const opts = []; for (const e of ends) if (e.p !== p) { if (Math.hypot(e.a[0] - endPt[0], e.a[1] - endPt[1]) < 5) opts.push([e.p, 1]); else if (Math.hypot(e.b[0] - endPt[0], e.b[1] - endPt[1]) < 5) opts.push([e.p, -1]); }
+        if (opts.length) { const [np, nd] = opts[Math.floor(hash(n.k + n.x * 3.3 + performance.now() * 0.001) * opts.length)]; n.p = np; p = np; n.dir = nd; n.i = nd > 0 ? 0 : np.length - 2; n.t = nd > 0 ? 0 : 0.999; }
+        else { n.dir = -n.dir; n.i = Math.max(0, Math.min(p.length - 2, n.i)); n.t = n.dir > 0 ? 0 : 0.999; }
+      }
+    }
+    const A = p[n.i], B = p[n.i + 1]; if (!A || !B) continue;
+    const ddx = B[0] - A[0], ddz = B[1] - A[1], LL = Math.hypot(ddx, ddz) || 1, ffx = ddx / LL * n.dir, ffz = ddz / LL * n.dir;
+    const x = A[0] + ddx * n.t + (-ffz) * 1.7, z = A[1] + ddz * n.t + ffx * 1.7;
+    n.x = x; n.z = z; n.h = Math.atan2(ffx, ffz);
+    n.mesh.position.set(x, height(x, z) + 0.05, z); n.mesh.rotation.y = n.h;
+  }
+}
 function findStart() {
   let best = null, bd = 1e9;
   const [sx, sz] = proj(39.1597, -8.7936);
@@ -1116,6 +1214,7 @@ function step(dt) {
     if (hitsBuilding(nx + lx * c + lz * s, nz - lx * s + lz * c)) { hit = true; break; }
   }
   if (hit) { car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
+  for (const n of npcs) { const ddx = car.x - n.x, ddz = car.z - n.z, d = Math.hypot(ddx, ddz); if (d < 3.0 && d > 0.01) { const push = 3.0 - d; const px = car.x + ddx / d * push, pz = car.z + ddz / d * push; if (!hitsBuilding(px, pz)) { car.x = px; car.z = pz; } car.v *= 0.9; } }
   const lx = XM - 10, lz = ZM - 10;
   if (Math.abs(car.x) > lx || Math.abs(car.z) > lz) { car.x = Math.max(-lx, Math.min(lx, car.x)); car.z = Math.max(-lz, Math.min(lz, car.z)); car.v *= 0.5; }
 }
@@ -1143,7 +1242,7 @@ function updateCamera(dt, first) {
     if (ovt && ovt.length) data.elements = data.elements.concat(ovt);
     buildTerrain(); build(data);
     if (!roads.length) throw new Error('sem estradas nos dados');
-    buildMinimap(); buildTrees(); findStart();
+    buildMinimap(); buildTrees(); findStart(); buildTraffic();
     window.__tp = (lat, lon, deg) => { const [x, z] = proj(lat, lon); Object.assign(car, { x, z, h: (deg || 0) * Math.PI / 180, v: 0, steer: 0 }); car.y = height(x, z); updateCamera(0, true); };
     window.__top = alt => { topCam = alt || 0; scene.fog.far = topCam ? 5000 : 900; scene.fog.near = topCam ? 4000 : 250; };
     { const qp = new URLSearchParams(location.search), at = qp.get('at'); if (at) { const [a, b, c] = at.split(',').map(Number); window.__tp(a, b, c || 0); startPose = { x: car.x, z: car.z, h: car.h }; } if (qp.get('top')) window.__top(+qp.get('top')); }
@@ -1152,7 +1251,7 @@ function updateCamera(dt, first) {
     let last = performance.now();
     renderer.setAnimationLoop(now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
-      step(dt);
+      step(dt); stepTraffic(dt);
       { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); }
       updateCamera(dt, false);
       updateTiles(dt);
