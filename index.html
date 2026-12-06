@@ -180,7 +180,17 @@ const detailTex = (() => {
     im.data[i] = im.data[i + 1] = im.data[i + 2] = b; im.data[i + 3] = 255;
   }
   g.putImageData(im, 0, 0);
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  const im2 = new Image(); im2.crossOrigin = 'anonymous';
+  im2.onload = () => {
+    g.drawImage(im2, 0, 0, N, N);
+    const d = g.getImageData(0, 0, N, N), a = d.data; let m = 0;
+    for (let i = 0; i < a.length; i += 4) m += (a[i] + a[i + 1] + a[i + 2]) / 3; m /= a.length / 4;
+    for (let i = 0; i < a.length; i += 4) { const v = Math.max(0, Math.min(255, 128 + ((a[i] + a[i + 1] + a[i + 2]) / 3 - m) * 0.9)); a[i] = a[i + 1] = a[i + 2] = v; }
+    g.putImageData(d, 0, 0); t.needsUpdate = true;
+  };
+  im2.src = 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirt_aerial_02/dirt_aerial_02_diff_1k.jpg';
+  return t;
 })();
 function applyDetail(mat, strength) {
   mat.onBeforeCompile = sh => {
@@ -309,6 +319,36 @@ function buildTerrain() {
   scene.add(new THREE.Mesh(g, groundMat));
 }
 
+const phCache = {};
+function phTex(name, grey) {
+  const key = name + (grey ? grey.join() : '');
+  if (phCache[key]) return phCache[key];
+  const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'); g.fillStyle = grey ? 'rgb(' + grey[0] + ',' + grey[0] + ',' + grey[0] + ')' : '#8a8f60'; g.fillRect(0, 0, N, N);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  const im = new Image(); im.crossOrigin = 'anonymous';
+  im.onload = () => {
+    g.drawImage(im, 0, 0, N, N);
+    if (grey) {
+      const d = g.getImageData(0, 0, N, N), a = d.data; let m = 0;
+      for (let i = 0; i < a.length; i += 4) m += (a[i] + a[i + 1] + a[i + 2]) / 3; m /= a.length / 4;
+      for (let i = 0; i < a.length; i += 4) { const v = Math.max(0, Math.min(255, grey[0] + ((a[i] + a[i + 1] + a[i + 2]) / 3 - m) * grey[1])); a[i] = a[i + 1] = a[i + 2] = v; }
+      g.putImageData(d, 0, 0);
+    }
+    t.needsUpdate = true;
+  };
+  im.src = 'https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/' + name + '/' + name + '_diff_1k.jpg';
+  return phCache[key] = t;
+}
+function planarUV(g, s) {
+  const p = g.attributes.position, uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) { uv[i * 2] = p.getX(i) / s; uv[i * 2 + 1] = p.getZ(i) / s; }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+const COVER_TEX = {
+  grass: ['aerial_grass_rock', null, 0xc4d890, 4], pitch: ['aerial_grass_rock', null, 0x9fd08a, 4], playground: ['dry_ground_01', [190, 0.8], 0xd9a58a, 3],
+  cemetery: ['dry_ground_01', [200, 0.8], 0xc9cfa8, 4], scrub: ['aerial_grass_rock', null, 0xb9b070, 4], sand: ['coast_sand_01', null, 0xffffff, 4],
+  parking: ['clean_asphalt', [170, 0.9], 0xdddddd, 5], plaza: ['cobblestone_color', null, 0xffffff, 3] };
 const covers = [], paths = [], crossings = [];
 function coverKind(t) {
   if (/^(pitch|sports_centre|stadium|track)$/.test(t.leisure || '')) return 'pitch';
@@ -349,8 +389,10 @@ function buildGround() {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     const nn = new Float32Array(pos.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1;
     g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
-    const m = new THREE.MeshLambertMaterial({ color: COVER_COL[kind], polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
-    applyDetail(m, kind === 'water' ? 0.25 : 0.8); scene.add(new THREE.Mesh(g, m));
+    const tx = COVER_TEX[kind], opts = { color: tx ? tx[2] : COVER_COL[kind], polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 };
+    if (tx) { planarUV(g, tx[3]); opts.map = phTex(tx[0], tx[1]); }
+    const m = new THREE.MeshLambertMaterial(opts);
+    applyDetail(m, kind === 'water' ? 0.25 : tx ? 0.3 : 0.8); scene.add(new THREE.Mesh(g, m));
   }
   // caminhos pedonais e ciclovias
   const pp = [];
@@ -367,7 +409,7 @@ function buildGround() {
   if (pp.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pp, 3));
     const nn = new Float32Array(pp.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1; g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
-    const m = new THREE.MeshLambertMaterial({ color: 0xbfb6a2, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 }); applyDetail(m, 0.8); scene.add(new THREE.Mesh(g, m));
+    planarUV(g, 2); const m = new THREE.MeshLambertMaterial({ map: phTex('cobblestone_color', null), color: 0xf2efe6, polygonOffset: true, polygonOffsetFactor: -1.8, polygonOffsetUnits: -1.8 }); applyDetail(m, 0.3); scene.add(new THREE.Mesh(g, m));
   }
   // passadeiras (zebras) nos nós highway=crossing do OSM
   const zp = [], done = [];
@@ -473,7 +515,7 @@ function build(data) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     const nn = new Float32Array(pos.length); for (let i = 1; i < nn.length; i += 3) nn[i] = 1;
     g.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
-    { const rm = new THREE.MeshLambertMaterial({ color: colors[rank], polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); applyDetail(rm, 0.8); scene.add(new THREE.Mesh(g, rm)); }
+    { planarUV(g, 5); const rm = new THREE.MeshLambertMaterial({ map: phTex('clean_asphalt', [150, 0.9]), color: new THREE.Color(colors[rank]).multiplyScalar(1.75), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); applyDetail(rm, 0.45); scene.add(new THREE.Mesh(g, rm)); }
   });
 
   // marcações: linha de eixo tracejada, fora dos cruzamentos
@@ -553,7 +595,7 @@ function build(data) {
     if (sp.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3)); g.computeVertexNormals();
-      const sm = new THREE.MeshLambertMaterial({ color: 0xb4b0a6, side: THREE.DoubleSide }); applyDetail(sm, 0.7);
+      planarUV(g, 2.5); const sm = new THREE.MeshLambertMaterial({ map: phTex('concrete_pavement_02', [205, 0.8]), color: 0xe9e4d8, side: THREE.DoubleSide }); applyDetail(sm, 0.4);
       scene.add(new THREE.Mesh(g, sm));
     }
   }
