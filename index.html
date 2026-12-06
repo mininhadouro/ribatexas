@@ -97,29 +97,34 @@ async function loadData() {
   try { const r = await fetch('cartaxo.json'); if (r.ok) return await r.json(); } catch (e) {}
   const key = 'ribatexas-osm-v3';
   try { const c = localStorage.getItem(key); if (c) return JSON.parse(c); } catch (e) {}
-  const bb = BBOX.join(',');
   const hw = '^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$';
-  const B = '(' + bb + ');';
-  const q = '[out:json][timeout:90];(way["highway"~"' + hw + '"]' + B + 'way["building"]' + B +
-    'way["highway"~"^(footway|pedestrian|path|cycleway|steps|track)$"]' + B +
-    'way["landuse"~"^(grass|recreation_ground|village_green|cemetery|greenfield)$"]' + B +
-    'way["leisure"~"^(park|garden|pitch|playground|sports_centre|stadium|track|swimming_pool)$"]' + B +
-    'way["natural"~"^(water|scrub|grassland|sand|bare_rock)$"]' + B +
-    'way["amenity"="parking"]' + B + 'way["place"="square"]' + B + 'way["waterway"="riverbank"]' + B +
-    'node["highway"="crossing"]' + B + ');out geom;';
   const mirrors = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
-  let lastErr;
-  for (const url of mirrors) {
-    try {
-      setMsg('A descarregar dados do OpenStreetMap…');
-      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q) });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = await r.json();
-      try { localStorage.setItem(key, JSON.stringify(j)); } catch (e) {}
-      return j;
-    } catch (e) { lastErr = e; }
+  const NS = 3, elements = [], seen = new Set();
+  for (let s = 0; s < NS; s++) {
+    const la0 = BBOX[0] + (BBOX[2] - BBOX[0]) * s / NS, la1 = BBOX[0] + (BBOX[2] - BBOX[0]) * (s + 1) / NS;
+    const B = '(' + [la0, BBOX[1], la1, BBOX[3]].join(',') + ');';
+    const q = '[out:json][timeout:90];(way["highway"~"' + hw + '"]' + B + 'way["building"]' + B +
+      'way["highway"~"^(footway|pedestrian|path|cycleway|steps|track)$"]' + B +
+      'way["landuse"~"^(grass|recreation_ground|village_green|cemetery|greenfield)$"]' + B +
+      'way["leisure"~"^(park|garden|pitch|playground|sports_centre|stadium|track|swimming_pool)$"]' + B +
+      'way["natural"~"^(water|scrub|grassland|sand|bare_rock)$"]' + B +
+      'way["amenity"="parking"]' + B + 'way["place"="square"]' + B + 'way["waterway"="riverbank"]' + B +
+      'node["highway"="crossing"]' + B + ');out geom;';
+    let part = null, lastErr;
+    for (let tryN = 0; tryN < 2 && !part; tryN++) for (const url of mirrors) {
+      try {
+        setMsg('A descarregar dados do OpenStreetMap… (' + (s + 1) + '/' + NS + ')');
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        part = await r.json(); break;
+      } catch (e) { lastErr = e; }
+    }
+    if (!part) throw lastErr;
+    for (const e of part.elements) { const k = e.type + e.id; if (!seen.has(k)) { seen.add(k); elements.push(e); } }
   }
-  throw lastErr;
+  const j = { elements };
+  try { localStorage.setItem(key, JSON.stringify(j)); } catch (e) {}
+  return j;
 }
 
 // ---------- edifícios em falta no OSM: Overture Maps (ODbL/CDLA), só os que não vêm do OSM ----------
