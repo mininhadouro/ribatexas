@@ -1126,6 +1126,7 @@ function buildTraffic() {
       const e = ends[Math.floor(hash(k * 13.7 + 1) * ends.length)], p = e.p;
       if (p.length < 2) continue;
       const i = Math.floor(hash(k * 5.3 + 2) * (p.length - 1)), dir = hash(k * 2.9 + 4) < 0.5 ? 1 : -1;
+      if (Math.hypot(p[i][0] - car.x, p[i][1] - car.z) < 30) continue;
       const g = carInstance(srcs[k % srcs.length], CAR_COLORS[k % CAR_COLORS.length]); scene.add(g);
       npcs.push({ e, p, i, t: hash(k * 1.7 + 6), dir, v: 0, vmax: 7 + hash(k * 9.1 + 8) * 6, mesh: g, x: p[i][0], z: p[i][1], h: 0, k });
     }
@@ -1139,7 +1140,7 @@ function stepTraffic(dt) {
     // travar se houver o jogador ou outro carro à frente
     let blocked = false;
     const chk = (ox, oz) => { const rx = ox - n.x, rz = oz - n.z, ahead = rx * fx + rz * fz, side = Math.abs(rx * -fz + rz * fx); return ahead > 0 && ahead < 9 && side < 2.4; };
-    if (chk(car.x, car.z)) blocked = true;
+    if (Math.hypot(car.x - n.x, car.z - n.z) > 4 && chk(car.x, car.z)) blocked = true;
     else for (const m of npcs) if (m !== n && chk(m.x, m.z)) { blocked = true; break; }
     n.v += ((blocked ? 0 : n.vmax) - n.v) * Math.min(1, dt * (blocked ? 4 : 0.8));
     n.t += n.v * dt * n.dir / L;
@@ -1214,7 +1215,7 @@ function step(dt) {
     if (hitsBuilding(nx + lx * c + lz * s, nz - lx * s + lz * c)) { hit = true; break; }
   }
   if (hit) { car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
-  for (const n of npcs) { const ddx = car.x - n.x, ddz = car.z - n.z, d = Math.hypot(ddx, ddz); if (d < 3.0 && d > 0.01) { const push = 3.0 - d; const px = car.x + ddx / d * push, pz = car.z + ddz / d * push; if (!hitsBuilding(px, pz)) { car.x = px; car.z = pz; } car.v *= 0.9; } }
+  for (const n of npcs) { const ddx = car.x - n.x, ddz = car.z - n.z, d = Math.hypot(ddx, ddz); if (d < 2.6 && d > 0.01) { const push = Math.min(0.15, 2.6 - d) ; const px = car.x + ddx / d * push, pz = car.z + ddz / d * push; if (!hitsBuilding(px, pz)) { car.x = px; car.z = pz; } const fx = Math.sin(car.h), fz = Math.cos(car.h); if ((-ddx * fx - ddz * fz) / d * Math.sign(car.v || 1) > 0.5 && Math.abs(car.v) > 3) car.v *= 0.97; } }
   const lx = XM - 10, lz = ZM - 10;
   if (Math.abs(car.x) > lx || Math.abs(car.z) > lz) { car.x = Math.max(-lx, Math.min(lx, car.x)); car.z = Math.max(-lz, Math.min(lz, car.z)); car.v *= 0.5; }
 }
