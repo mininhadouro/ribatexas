@@ -1625,8 +1625,7 @@ function stepPCars(dt) {
 }
 function explode(x, y, z, big) {
   const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.set(x, y, z); fl.scale.setScalar(big ? 7 : 3); scene.add(fl); fx.push({ o: fl, t: 0.3 });
-  bang(1);
-  for (const p of peds) if (!p.cop && p.state !== 'dead' && Math.hypot(p.x - x, p.z - z) < 5) kill(p, true);
+  blast(x, z, false, false);
 }
 function stepTanks(dt) {
   for (const c of tanks) {
@@ -1768,16 +1767,80 @@ function fireCannon() {
   }
   const gy = height(ex, ez), mz = new THREE.Vector3(car.x + fx * 3.4, car.y + 2.7, car.z + fz * 3.4), end = new THREE.Vector3(ex, gy + 1, ez);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mz, end]), tracerMat); scene.add(line); fxList().push({ o: line, t: 0.12 });
-  const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.copy(end); fl.scale.setScalar(8); scene.add(fl); fxList().push({ o: fl, t: 0.35 });
-  bang(1);
-  for (const p of peds) if (!p.gone && p.state !== 'dead' && Math.hypot(p.x - ex, p.z - ez) < 6) kill(p);
-  for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - ex, c.z - ez) < 6) { retireVeh(c); addHeat(1.5); }
+  const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.copy(end); fl.scale.setScalar(14); scene.add(fl); fxList().push({ o: fl, t: 0.35 });
+  bang(0.5); blast(ex, ez, true, true);
   noise(ex, ez, 40);
 }
 function fxList() { return fx; }
 addEventListener('mousedown', e => { if (e.button === 0) fireCannon(); });
 addEventListener('keydown', e => { if (e.code === 'KeyE' && !e.repeat) fireCannon(); });
 window.__pickups = pickups; window.__spawnPickup = spawnPickup; window.__player = player;
+// ---------- som dos carros (Web Audio, sintetizado) ----------
+const snd = { ready: false };
+let horn = false, playerSiren = false, crashT = 0;
+function noiseBuf(sec) { const A = audioCtx, b = A.createBuffer(1, Math.floor(A.sampleRate * sec), A.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; }
+function initCarAudio() {
+  const A = audioCtx; snd.master = A.createGain(); snd.master.gain.value = 0.9; snd.master.connect(A.destination);
+  snd.o1 = A.createOscillator(); snd.o1.type = 'sawtooth'; snd.o2 = A.createOscillator(); snd.o2.type = 'square';
+  snd.lp = A.createBiquadFilter(); snd.lp.type = 'lowpass'; snd.lp.frequency.value = 400; snd.lp.Q.value = 2;
+  snd.eg = A.createGain(); snd.eg.gain.value = 0; const g2 = A.createGain(); g2.gain.value = 0.5;
+  snd.o1.connect(snd.lp); snd.o2.connect(g2).connect(snd.lp); snd.lp.connect(snd.eg).connect(snd.master);
+  snd.n = A.createBufferSource(); snd.n.buffer = noiseBuf(2); snd.n.loop = true; snd.nf = A.createBiquadFilter(); snd.nf.type = 'lowpass'; snd.nf.frequency.value = 180; snd.ng = A.createGain(); snd.ng.gain.value = 0; snd.n.connect(snd.nf).connect(snd.ng).connect(snd.master);
+  snd.s = A.createBufferSource(); snd.s.buffer = noiseBuf(2); snd.s.loop = true; snd.sf = A.createBiquadFilter(); snd.sf.type = 'bandpass'; snd.sf.frequency.value = 1800; snd.sf.Q.value = 3; snd.sg = A.createGain(); snd.sg.gain.value = 0; snd.s.connect(snd.sf).connect(snd.sg).connect(snd.master);
+  snd.so = A.createOscillator(); snd.so.type = 'triangle'; snd.so.frequency.value = 900; snd.sgn = A.createGain(); snd.sgn.gain.value = 0; snd.so.connect(snd.sgn).connect(snd.master);
+  snd.h1 = A.createOscillator(); snd.h1.type = 'square'; snd.h1.frequency.value = 410; snd.h2 = A.createOscillator(); snd.h2.type = 'square'; snd.h2.frequency.value = 520;
+  snd.hf = A.createBiquadFilter(); snd.hf.type = 'lowpass'; snd.hf.frequency.value = 1600; snd.hg = A.createGain(); snd.hg.gain.value = 0; snd.h1.connect(snd.hf); snd.h2.connect(snd.hf); snd.hf.connect(snd.hg).connect(snd.master);
+  [snd.o1, snd.o2, snd.n, snd.s, snd.so, snd.h1, snd.h2].forEach(o => o.start());
+  snd.ready = true;
+}
+function crashSnd(v) {
+  if (!audioCtx || !snd.ready || crashT > 0) return; crashT = 0.35;
+  const A = audioCtx, s = A.createBufferSource(), f = A.createBiquadFilter(), g = A.createGain(), t = A.currentTime;
+  s.buffer = noiseBuf(0.4); f.type = 'lowpass'; f.frequency.value = 700;
+  g.gain.setValueAtTime(Math.min(1, 0.25 + v / 20), t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+  s.connect(f).connect(g).connect(snd.master); s.start(); s.stop(t + 0.4);
+}
+function stepAudio(dt) {
+  if (!audioCtx) return; if (!snd.ready) initCarAudio();
+  crashT -= dt;
+  const t = audioCtx.currentTime, set = (p, v, k = 0.08) => p.setTargetAtTime(v, t, k);
+  const inCar = !onFoot && player.dead <= 0, sp = Math.abs(car.v), thr = inCar && down('KeyW', 'ArrowUp', 'KeyS', 'ArrowDown') ? 1 : 0, tk = player.veh === 'tank';
+  const gear = Math.min(4, Math.floor(sp / 9)), rpm = tk ? sp / 10 : (sp - gear * 9) / 9;
+  const f = tk ? 28 + sp * 3 : 42 + rpm * 75 + gear * 8 + thr * 6;
+  set(snd.o1.frequency, f); set(snd.o2.frequency, f * 0.5);
+  set(snd.lp.frequency, Math.max(120, 250 + rpm * 700 + thr * 500 - (tk ? 150 : 0)));
+  set(snd.eg.gain, inCar ? (tk ? 0.16 : 0.07) + thr * 0.05 + sp * 0.0015 : 0);
+  set(snd.ng.gain, inCar ? Math.min(0.35, sp * 0.012) + (tk ? 0.25 : 0) : 0);
+  set(snd.nf.frequency, tk ? 120 : 160 + sp * 6);
+  const slip = inCar && !tk ? (down('Space') ? Math.min(1, sp / 12) : Math.max(0, Math.abs(car.steer) * sp / 14 - 0.35)) : 0;
+  set(snd.sg.gain, Math.min(0.25, slip * 0.25), 0.05);
+  let sd = 1e9; for (const c of pcars) if (c.on) sd = Math.min(sd, Math.hypot(c.x - car.x, c.z - car.z));
+  let sv = sd < 160 ? 0.12 / (1 + sd / 25) : 0;
+  if (inCar && player.veh === 'police' && playerSiren) sv = 0.07;
+  const w = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 / 2.2); set(snd.so.frequency, 650 + 450 * w, 0.02); set(snd.sgn.gain, sv, 0.1);
+  set(snd.hg.gain, inCar && horn ? 0.12 : 0, 0.02);
+}
+addEventListener('keydown', e => { if (e.code !== 'KeyH' || menuOpen) return; if (!onFoot && player.veh === 'police') { if (!e.repeat) playerSiren = !playerSiren; } else horn = true; });
+addEventListener('keyup', e => { if (e.code === 'KeyH') horn = false; });
+function boomSnd(x, z) {
+  if (!audioCtx || !snd.ready) return;
+  const A = audioCtx, t = A.currentTime, d = Math.hypot(x - car.x, z - car.z), vol = Math.min(1.2, 1.4 / (1 + d / 25));
+  const o = A.createOscillator(), og = A.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8);
+  og.gain.setValueAtTime(vol, t); og.gain.exponentialRampToValueAtTime(0.001, t + 1.0); o.connect(og).connect(snd.master); o.start(t); o.stop(t + 1.05);
+  const n = A.createBufferSource(), f = A.createBiquadFilter(), ng = A.createGain(); n.buffer = noiseBuf(1.8); f.type = 'lowpass'; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(160, t + 1.5);
+  ng.gain.setValueAtTime(vol * 0.9, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 1.7); n.connect(f).connect(ng).connect(snd.master); n.start(t); n.stop(t + 1.8);
+}
+function blast(x, z, byPlayer, hurtPlayer) {
+  boomSnd(x, z);
+  for (const p of peds) {
+    if (p.gone || p.state === 'dead' || (!byPlayer && p.cop)) continue;
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < 6) kill(p, !byPlayer);
+    else if (d < 10) { p.hp -= (10 - d) * 1.5; if (p.hp <= 0) kill(p, !byPlayer); else if (p.cop) makeHostile(p); else flee(p); }
+  }
+  if (byPlayer) for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - x, c.z - z) < 8) { retireVeh(c); addHeat(1.5); }
+  if (hurtPlayer) { const dp = Math.hypot(car.x - x, car.z - z); if (dp < 10) hurt((10 - dp) * (onFoot ? 9 : 4)); }
+}
 const errSeen = new Set();
 function reportErr(where, e) {
   const msg = where + ': ' + (e && e.message || e); if (errSeen.has(msg)) return; errSeen.add(msg); console.error(where, e);
@@ -1986,9 +2049,9 @@ function buildMenu() {
     + '<div style="font:800 26px system-ui;letter-spacing:2px;margin-bottom:6px">RIBATEXAS · PAUSA</div>'
     + '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px">' + btn('go', 'Continuar') + btn('car', 'Repor carro') + btn('char', 'Mudar personagem') + '</div>'
     + '<table style="border-collapse:collapse;width:100%">'
-    + sec('Condução') + row('W / ↑', 'acelerar') + row('S / ↓', 'travar e marcha atrás') + row('A D / ← →', 'virar') + row('Espaço', 'travão de mão') + row('F', 'sair do carro, entrar ou roubar outro (carros, viaturas da polícia, tanques)')
+    + sec('Condução') + row('W / ↑', 'acelerar') + row('S / ↓', 'travar e marcha atrás') + row('A D / ← →', 'virar') + row('Espaço', 'travão de mão') + row('F', 'sair do carro, entrar ou roubar outro (carros, viaturas da polícia, tanques)') + row('H', 'buzina (na viatura da polícia liga e desliga a sirene)')
     + sec('A pé') + row('W A S D', 'andar') + row('Shift', 'correr') + row('1 2 3 4 / roda', 'punhos, pistola, rifle de assalto, sniper') + row('Clique esquerdo', 'disparar (com punhos: soco, também Q)') + row('Botão direito', 'apontar (com a sniper abre a mira)') + row('R', 'recarregar a arma')
-    + sec('Tanque') + row('Clique / E', 'disparar o canhão')
+    + sec('Tanque') + row('Clique / E', 'disparar o canhão (explosão de 10 m: mata até 6 m, fere até 10 m)')
     + sec('Câmara') + row('Rato', 'clica no jogo e move o rato para rodar a câmara (ou arrasta com o botão direito); com arma na mão, o rato aponta')
     + sec('Outros') + row('P', 'mudar de personagem') + row('ESC', 'abrir e fechar este menu')
     + sec('Regras') + row('★', 'matar atrai a polícia; a partir de 4 estrelas chegam militares e tanques') + row('Vinho', 'copo +15% vida, garrafa +50%, bag in box enche a vida')
@@ -1999,11 +2062,11 @@ function buildMenu() {
 function openMenu() {
   if (menuOpen || $('load').style.display !== 'none') return;
   menuOpen = true; menuT = performance.now(); firing = false; aiming = false; for (const k in keys) keys[k] = false;
-  buildMenu(); $('menu').style.display = 'flex';
+  buildMenu(); $('menu').style.display = 'flex'; horn = false; if (audioCtx) audioCtx.suspend();
   if (document.pointerLockElement) document.exitPointerLock();
 }
 function closeMenu() {
-  menuOpen = false; menuT = performance.now(); $('menu').style.display = 'none'; for (const k in keys) keys[k] = false;
+  menuOpen = false; menuT = performance.now(); $('menu').style.display = 'none'; if (audioCtx) audioCtx.resume(); for (const k in keys) keys[k] = false;
   try { const p = renderer.domElement.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
 }
 document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !menuOpen && performance.now() - menuT > 400) openMenu(); });
@@ -2047,7 +2110,7 @@ function step(dt) {
     if (hitsBuilding(nx + lx * c + lz * s, nz - lx * s + lz * c)) { hit = true; break; }
   }
   let hitNow = false; if (hit) { const s0 = Math.sin(car.h), c0 = Math.cos(car.h); for (const [lx, lz] of [[0.95, 2.1], [-0.95, 2.1], [0.95, -2.1], [-0.95, -2.1]]) if (hitsBuilding(car.x + lx * c0 + lz * s0, car.z - lx * s0 + lz * c0)) { hitNow = true; break; } }
-  if (hit && !(hitNow && !hitsBuilding(nx, nz))) { car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
+  if (hit && !(hitNow && !hitsBuilding(nx, nz))) { if (Math.abs(car.v) > 3) crashSnd(Math.abs(car.v)); car.v *= -0.25; } else { car.h = nh; car.x = nx; car.z = nz; }
   for (const n of npcs) { const ddx = car.x - n.x, ddz = car.z - n.z, d = Math.hypot(ddx, ddz); if (d < 2.6 && d > 0.01) { const push = Math.min(0.15, 2.6 - d) ; const px = car.x + ddx / d * push, pz = car.z + ddz / d * push; if (!hitsBuilding(px, pz)) { car.x = px; car.z = pz; } const fx = Math.sin(car.h), fz = Math.cos(car.h); if ((-ddx * fx - ddz * fz) / d * Math.sign(car.v || 1) > 0.5 && Math.abs(car.v) > 3) car.v *= 0.97; } }
   const lx = XM - 10, lz = ZM - 10;
   if (Math.abs(car.x) > lx || Math.abs(car.z) > lz) { car.x = Math.max(-lx, Math.min(lx, car.x)); car.z = Math.max(-lz, Math.min(lz, car.z)); car.v *= 0.5; }
@@ -2092,7 +2155,7 @@ function updateCamera(dt, first) {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (menuOpen) { renderer.render(scene, camera); return; }
       if (player.dead > 0) { player.dead -= dt; car.v *= 0.9; if (player.dead <= 0) respawnPlayer(); } else step(dt);
-      for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPickups, stepPlayerModel, hud]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
+      for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPickups, stepPlayerModel, hud, stepAudio]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
       { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, height(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
       updateCamera(dt, false); try { stepWeapons(dt); } catch (e) { reportErr('stepWeapons', e); }
       updateTiles(dt);
