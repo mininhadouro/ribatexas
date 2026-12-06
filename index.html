@@ -133,7 +133,7 @@ const groundMat = new THREE.MeshLambertMaterial({ color: 0x8aa062 });
 let orthoPix = null;
 function loadOrtho() {
   return new Promise(resolve => {
-    const w = Math.min(4096, renderer.capabilities.maxTextureSize);
+    const w = Math.min(2048, renderer.capabilities.maxTextureSize);
     const h = Math.round(w * (2 * DLAT * KZ) / (2 * DLON * KX));
     const url = 'https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&SRS=EPSG:4326&BBOX=' + [BBOX[1], BBOX[0], BBOX[3], BBOX[2]].join(',') + '&WIDTH=' + w + '&HEIGHT=' + h + '&FORMAT=image/jpeg';
     new THREE.TextureLoader().setCrossOrigin('anonymous').load(url, t => {
@@ -155,6 +155,64 @@ const buildings = [];  // {pts, h, minx,maxx,minz,maxz}
 const cells = new Map(); const CELL = 40;
 
 function hash(n) { n = Math.sin(n * 12.9898) * 43758.5453; return n - Math.floor(n); }
+
+// ---------- ortofotomapa em mosaico, a pedido (~0.25 m/pixel junto ao carro) ----------
+const TS = 256, TPX = 1024, TM = 0.01;
+const tiles = new Map(); let tileBusy = 0, tileT = 0;
+const tilesX = Math.ceil(2 * XM / TS), tilesZ = Math.ceil(2 * ZM / TS);
+function tileBounds(i, j) { const x0 = -XM + i * TS, z0 = -ZM + j * TS; return [x0, z0, Math.min(x0 + TS, XM), Math.min(z0 + TS, ZM)]; }
+function loadTile(i, j) {
+  const key = i + ',' + j, [x0, z0, x1, z1] = tileBounds(i, j), t = { state: 'loading', mesh: null, tex: null, at: 0 };
+  tiles.set(key, t); tileBusy++;
+  const mx = (x1 - x0) * TM, mz = (z1 - z0) * TM, fw = x1 - x0 + 2 * mx, fh = z1 - z0 + 2 * mz;
+  const west = LON0 + (x0 - mx) / KX, east = LON0 + (x1 + mx) / KX, north = LAT0 - (z0 - mz) / KZ, south = LAT0 - (z1 + mz) / KZ;
+  const url = 'https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&SRS=EPSG:4326&BBOX=' + [west, south, east, north].join(',') + '&WIDTH=' + TPX + '&HEIGHT=' + Math.round(TPX * fh / fw) + '&FORMAT=image/jpeg';
+  new THREE.TextureLoader().setCrossOrigin('anonymous').load(url, tex => {
+    tileBusy--;
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const nx = Math.max(2, Math.round((x1 - x0) / 8)), nz = Math.max(2, Math.round((z1 - z0) / 8)), row = nx + 1;
+    const pos = new Float32Array(row * (nz + 1) * 3), uv = new Float32Array(row * (nz + 1) * 2);
+    for (let b = 0; b <= nz; b++) for (let a = 0; a <= nx; a++) {
+      const x = x0 + (x1 - x0) * a / nx, z = z0 + (z1 - z0) * b / nz, k = b * row + a;
+      pos[k * 3] = x; pos[k * 3 + 1] = height(x, z) + 0.06; pos[k * 3 + 2] = z;
+      uv[k * 2] = (x - (x0 - mx)) / fw; uv[k * 2 + 1] = 1 - (z - (z0 - mz)) / fh;
+    }
+    const idx = new Uint32Array(nx * nz * 6); let p = 0;
+    for (let b = 0; b < nz; b++) for (let a = 0; a < nx; a++) {
+      const q = b * row + a, r = q + 1, s = q + row, u = s + 1;
+      idx[p++] = q; idx[p++] = s; idx[p++] = r; idx[p++] = r; idx[p++] = s; idx[p++] = u;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+    const m = new THREE.MeshLambertMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    m.color.setScalar(1.4);
+    t.mesh = new THREE.Mesh(g, m); t.tex = tex; t.state = 'ready'; scene.add(t.mesh);
+  }, undefined, () => { tileBusy--; t.state = 'failed'; t.at = performance.now(); });
+}
+function updateTiles(dt) {
+  tileT -= dt; if (tileT > 0) return; tileT = 0.4;
+  const R = 330, need = [];
+  const i0 = Math.max(0, Math.floor((car.x - R + XM) / TS)), i1 = Math.min(tilesX - 1, Math.floor((car.x + R + XM) / TS));
+  const j0 = Math.max(0, Math.floor((car.z - R + ZM) / TS)), j1 = Math.min(tilesZ - 1, Math.floor((car.z + R + ZM) / TS));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const b = tileBounds(i, j); need.push([Math.hypot((b[0] + b[2]) / 2 - car.x, (b[1] + b[3]) / 2 - car.z), i, j]);
+  }
+  need.sort((a, b) => a[0] - b[0]);
+  for (const [, i, j] of need) {
+    if (tileBusy >= 4) break;
+    const t = tiles.get(i + ',' + j);
+    if (!t || (t.state === 'failed' && performance.now() - t.at > 15000)) loadTile(i, j);
+  }
+  for (const [k, t] of tiles) {
+    if (t.state === 'loading') continue;
+    const [i, j] = k.split(',').map(Number), b = tileBounds(i, j);
+    if (Math.hypot((b[0] + b[2]) / 2 - car.x, (b[1] + b[3]) / 2 - car.z) > R + 450) {
+      if (t.mesh) { scene.remove(t.mesh); t.mesh.geometry.dispose(); t.mesh.material.dispose(); t.tex.dispose(); }
+      tiles.delete(k);
+    }
+  }
+}
 
 function densify(pts, maxL) {
   const out = [pts[0]];
@@ -469,6 +527,7 @@ function updateCamera(dt, first) {
       step(dt);
       { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); }
       updateCamera(dt, false);
+      updateTiles(dt);
       $('speed').firstChild.textContent = Math.round(Math.abs(car.v) * 3.6) + ' ';
       streetT -= dt; if (streetT <= 0) { streetT = 0.5; $('street').textContent = nearestStreet(car.x, car.z); }
       drawMini(car);
