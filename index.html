@@ -567,33 +567,79 @@ function build(data) {
     for (let i = 0; i < a.length; i += 4) { const v = Math.max(0, Math.min(255, target + ((a[i] + a[i + 1] + a[i + 2]) / 3 - m) * k)); a[i] = a[i + 1] = a[i + 2] = v; }
     tg.putImageData(d, 0, 0); return t;
   };
-  const FC = document.createElement('canvas'); FC.width = FC.height = 256;
-  const drawFacade = pl => {
-    const g = FC.getContext('2d');
-    g.fillStyle = '#f2efe8'; g.fillRect(0, 0, 256, 256);
-    if (pl) g.drawImage(greyCanvas(pl, 238, 0.75), 0, 0);
-    g.fillStyle = 'rgba(0,0,0,0.07)'; g.fillRect(0, 236, 256, 20); g.fillStyle = 'rgba(255,255,255,0.4)'; g.fillRect(0, 233, 256, 3);
-    const wx = 88, wy = 56, ww = 80, wh = 128;
-    g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(wx - 9, wy - 9, ww + 18, wh + 20);
-    g.fillStyle = '#ebe6da'; g.fillRect(wx - 7, wy - 7, ww + 14, wh + 14);
-    g.fillStyle = '#26303a'; g.fillRect(wx, wy, ww, wh);
-    g.fillStyle = '#7f98ad'; g.fillRect(wx + 4, wy + 4, ww / 2 - 6, wh - 8); g.fillRect(wx + ww / 2 + 2, wy + 4, ww / 2 - 6, wh - 8);
-    g.fillStyle = 'rgba(255,255,255,0.28)'; g.beginPath(); g.moveTo(wx + 4, wy + 4); g.lineTo(wx + 34, wy + 4); g.lineTo(wx + 4, wy + 58); g.fill();
-    g.fillStyle = '#cfc8b8'; g.fillRect(wx - 7, wy - 19, ww + 14, 11);
-    g.fillStyle = '#dcd6c9'; g.fillRect(wx - 14, wy + wh + 7, ww + 28, 8); g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(wx - 14, wy + wh + 15, ww + 28, 3);
-    g.fillStyle = '#2d3036'; g.fillRect(wx - 10, wy + wh - 40, ww + 20, 3); for (let k = wx - 8; k < wx + ww + 10; k += 9) g.fillRect(k, wy + wh - 40, 2, 44);
-    facade.needsUpdate = true;
+  // estilos de fachada: parede, guarnições (molduras), tipo e cor da loja
+  const STYLES = [
+    { w: '#e8c85c', t: '#fbf8ef', k: 'trad', shop: '#2f4a6b' }, { w: '#f4f0e6', t: '#c9a24a', k: 'trad', shop: '#6b2a2a' },
+    { w: '#e2a692', t: '#fbf8ef', k: 'trad', shop: '#2c5a4a' }, { w: '#efe4cb', t: '#7a5a3c', k: 'trad', shop: '#2f4a6b' },
+    { w: '#b7ccd6', t: '#fbf8ef', k: 'trad', shop: '#6b2a2a' }, { w: '#dca872', t: '#f6efe0', k: 'trad', shop: '#2c5a4a' },
+    { w: '#f1eee8', t: '#9aa3ab', k: 'mod', shop: '#2f4a6b' }, { w: '#e6dfd0', t: '#8f959b', k: 'mod', shop: '#6b2a2a' },
+    { w: '#c9d3c0', t: '#fbf8ef', k: 'trad', shop: '#2c5a4a' }];
+  STYLES.forEach(s => { s.wc = new THREE.Color(s.w); s.tc = new THREE.Color(s.t); });
+  const TRAD = [0, 1, 2, 3, 4, 5, 8];
+  const mkTex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; };
+  const mkCan = () => { const c = document.createElement('canvas'); c.width = c.height = 256; return c; };
+  const upC = STYLES.map(mkCan), grC = STYLES.flatMap(() => [mkCan(), mkCan(), mkCan()]);
+  const upT = upC.map(mkTex), grT = grC.map(mkTex);
+  const baseP = (g, s, pg) => { g.globalCompositeOperation = 'source-over'; g.fillStyle = s.w; g.fillRect(0, 0, 256, 256); if (pg) { g.globalCompositeOperation = 'multiply'; g.drawImage(pg, 0, 0); g.globalCompositeOperation = 'source-over'; } };
+  const win = (g, s, x, y, w, h, balc) => {
+    g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(x - 9, y - 7, w + 18, h + 18);
+    g.fillStyle = s.t; g.fillRect(x - 8, y - 14, w + 16, h + 20);
+    g.fillStyle = '#27313b'; g.fillRect(x, y, w, h);
+    g.fillStyle = '#6f879b'; g.fillRect(x + 4, y + 4, w / 2 - 6, h * 0.58); g.fillRect(x + w / 2 + 2, y + 4, w / 2 - 6, h * 0.58);
+    g.fillStyle = '#586f82'; g.fillRect(x + 4, y + h * 0.58 + 10, w / 2 - 6, h * 0.42 - 14); g.fillRect(x + w / 2 + 2, y + h * 0.58 + 10, w / 2 - 6, h * 0.42 - 14);
+    g.fillStyle = 'rgba(255,255,255,0.22)'; g.beginPath(); g.moveTo(x + 4, y + 4); g.lineTo(x + w * 0.4, y + 4); g.lineTo(x + 4, y + h * 0.4); g.fill();
+    g.fillStyle = s.t; g.fillRect(x - 13, y - 22, w + 26, 9);
+    if (balc) {
+      g.fillStyle = s.t; g.fillRect(x - 14, y + h + 4, w + 28, 8); g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x - 14, y + h + 12, w + 28, 3);
+      g.fillStyle = '#23272c'; g.fillRect(x - 10, y + h - 44, w + 20, 3); for (let k = x - 8; k < x + w + 10; k += 10) g.fillRect(k, y + h - 44, 2.5, 48);
+    }
   };
-  const facade = new THREE.CanvasTexture(FC); facade.wrapS = facade.wrapT = THREE.RepeatWrapping; facade.colorSpace = THREE.SRGBColorSpace; facade.anisotropy = 8;
-  drawFacade(null);
+  const drawUp = (c, s, pg) => {
+    const g = c.getContext('2d'); baseP(g, s, pg);
+    if (s.k === 'trad') {
+      g.fillStyle = s.t; g.fillRect(0, 0, 256, 7); g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(0, 7, 256, 8);
+      win(g, s, 34, 44, 66, 138, true); win(g, s, 156, 44, 66, 138, true);
+    } else {
+      for (const x of [22, 142]) {
+        g.fillStyle = '#7b838b'; g.fillRect(x - 4, 40, 100, 116); g.fillStyle = '#8aa3b6'; g.fillRect(x, 44, 92, 108);
+        g.fillStyle = 'rgba(255,255,255,0.25)'; g.beginPath(); g.moveTo(x, 44); g.lineTo(x + 40, 44); g.lineTo(x, 100); g.fill();
+        g.fillStyle = '#7b838b'; g.fillRect(x + 44, 44, 4, 108);
+      }
+      g.fillStyle = 'rgba(70,95,110,0.5)'; g.fillRect(0, 150, 256, 46); g.fillStyle = '#cfd6da'; g.fillRect(0, 150, 256, 2);
+      g.fillStyle = '#fbfbf8'; g.fillRect(0, 196, 256, 12); g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, 208, 256, 9);
+    }
+  };
+  const drawGr = (c, s, v, pg) => {
+    const g = c.getContext('2d'); baseP(g, s, pg);
+    g.fillStyle = 'rgba(70,64,58,0.55)'; g.fillRect(0, 186, 256, 19); g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(0, 205, 256, 51);
+    if (v === 0) {
+      win(g, s, 18, 74, 58, 90, false); win(g, s, 180, 74, 58, 90, false);
+      g.fillStyle = s.t; g.fillRect(94, 78, 68, 127); g.fillStyle = '#5a3a28'; g.fillRect(100, 86, 56, 119); g.fillStyle = '#3e271a'; g.fillRect(126, 86, 4, 119);
+      g.fillStyle = '#26303a'; g.fillRect(106, 92, 18, 30); g.fillRect(132, 92, 18, 30); g.fillStyle = '#c9a24a'; g.fillRect(146, 150, 4, 10);
+    } else if (v === 1) {
+      g.fillStyle = s.shop; g.fillRect(8, 40, 240, 34); g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(56, 50, 144, 12);
+      g.fillStyle = s.t; g.fillRect(12, 82, 170, 124); g.fillStyle = '#2b3946'; g.fillRect(18, 88, 158, 112); g.fillStyle = 'rgba(180,205,225,0.4)'; g.fillRect(18, 88, 158, 54);
+      g.fillStyle = s.t; g.fillRect(188, 82, 54, 124); g.fillStyle = '#2b3946'; g.fillRect(193, 88, 44, 118);
+    } else {
+      g.fillStyle = s.t; g.fillRect(34, 100, 72, 105); g.beginPath(); g.arc(70, 100, 36, Math.PI, 0); g.fill();
+      g.fillStyle = '#4a3022'; g.fillRect(42, 104, 56, 101); g.beginPath(); g.arc(70, 104, 28, Math.PI, 0); g.fill();
+      win(g, s, 140, 80, 80, 84, false);
+    }
+  };
+  const paintAll = pl => {
+    const pg = pl ? greyCanvas(pl, 250, 0.55) : null;
+    STYLES.forEach((s, i) => { drawUp(upC[i], s, pg); upT[i].needsUpdate = true; for (let v = 0; v < 3; v++) { drawGr(grC[i * 3 + v], s, v, pg); grT[i * 3 + v].needsUpdate = true; } });
+  };
+  paintAll(null);
   const RC = document.createElement('canvas'); RC.width = RC.height = 256;
   { const g = RC.getContext('2d'); g.fillStyle = '#d8d8d8'; g.fillRect(0, 0, 256, 256); for (let r = 0; r < 16; r++) for (let c = 0; c < 8; c++) { const x = c * 32 + (r % 2) * 16, y = r * 16; g.fillStyle = 'rgba(0,0,0,' + (0.08 + Math.random() * 0.12) + ')'; g.fillRect(x + 1, y + 1, 30, 14); g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x, y + 14, 32, 2); } }
   const roofTex = new THREE.CanvasTexture(RC); roofTex.wrapS = roofTex.wrapT = THREE.RepeatWrapping; roofTex.colorSpace = THREE.SRGBColorSpace; roofTex.anisotropy = 8;
-  phImg('beige_wall_002').then(im => { if (im) drawFacade(im); });
+  phImg('beige_wall_002').then(im => { if (im) paintAll(im); });
   phImg('clay_roof_tiles_02').then(im => { if (im) { RC.getContext('2d').drawImage(greyCanvas(im, 215, 0.9), 0, 0); roofTex.needsUpdate = true; } });
-  const wallMat = new THREE.MeshLambertMaterial({ map: facade, vertexColors: true, side: THREE.DoubleSide });
+  const wallUp = upT.map(t => new THREE.MeshLambertMaterial({ map: t, vertexColors: true, side: THREE.DoubleSide }));
+  const wallGr = grT.map(t => new THREE.MeshLambertMaterial({ map: t, vertexColors: true, side: THREE.DoubleSide }));
   const roofMat = new THREE.MeshLambertMaterial({ map: roofTex, vertexColors: true, side: THREE.DoubleSide });
-  const tints = [0xf5f2ec, 0xf5f2ec, 0xf5f2ec, 0xf1ebdf, 0xf1ebdf, 0xece3d0, 0xe9dcc3, 0xf0e0b8, 0xe6c7b0, 0xdfe6ea].map(c => new THREE.Color(c));
+  const plainMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const terracotta = [0xc2643a, 0xb85a34, 0xcc7048, 0xae5232].map(c => new THREE.Color(c));
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
   const obbQuad = p => {
@@ -611,7 +657,7 @@ function build(data) {
     const P = (u, v) => [a[0] + u * ux - v * uz, a[1] + u * uz + v * ux];
     return [P(mnu, mnv), P(mxu, mnv), P(mxu, mxv), P(mnu, mxv)];
   };
-  const roofColor = b => {
+  const roofColor = (b, pitched) => {
     const def = terracotta[Math.floor(hash(b.id + 7) * terracotta.length)];
     if (!orthoPix) return def;
     let cx = 0, cz = 0; for (const [x, z] of b.pts) { cx += x; cz += z; } cx /= b.pts.length; cz /= b.pts.length;
@@ -625,21 +671,41 @@ function build(data) {
     if (!n) return def;
     const c = new THREE.Color().setRGB(r / n / 255, g / n / 255, bl / n / 255, THREE.SRGBColorSpace);
     if (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.05) return def;
+    if (pitched && !(c.r > c.b * 1.15 && c.r > 0.25)) return def;
     return c.multiplyScalar(1.25);
   };
-  let W = { p: [], u: [], c: [] }, R = { p: [], c: [], u: [] };
+  const mkW = n => Array.from({ length: n }, () => ({ p: [], u: [], c: [] }));
+  let WU = mkW(STYLES.length), WG = mkW(STYLES.length * 3), R = { p: [], c: [], u: [] }, Pn = { p: [], c: [] };
+  const emitMesh = (a, mat, uv) => {
+    if (!a.p.length) return;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a.p, 3));
+    if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(a.u, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(a.c, 3)); g.computeVertexNormals(); scene.add(new THREE.Mesh(g, mat));
+  };
   const flush = () => {
-    if (W.p.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(W.p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(W.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(W.c, 3));
-      g.computeVertexNormals(); scene.add(new THREE.Mesh(g, wallMat));
-    }
-    if (R.p.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(R.p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(R.c, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(R.u, 2));
-      g.computeVertexNormals(); scene.add(new THREE.Mesh(g, roofMat));
-    }
-    W = { p: [], u: [], c: [] }; R = { p: [], c: [], u: [] };
+    WU.forEach((a, i) => emitMesh(a, wallUp[i], true)); WG.forEach((a, i) => emitMesh(a, wallGr[i], true));
+    emitMesh(R, roofMat, true); emitMesh(Pn, plainMat, false);
+    WU = mkW(STYLES.length); WG = mkW(STYLES.length * 3); R = { p: [], c: [], u: [] }; Pn = { p: [], c: [] };
+  };
+  const quad3 = (p0, p1, p2, p3, col) => { Pn.p.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3); for (let k = 0; k < 6; k++) Pn.c.push(col.r, col.g, col.b); };
+  const tri3 = (p0, p1, p2, col) => { Pn.p.push(...p0, ...p1, ...p2); for (let k = 0; k < 3; k++) Pn.c.push(col.r, col.g, col.b); };
+  const box = (cx, cz, sx, sz, ya, yb, col, ctop) => {
+    const x0 = cx - sx / 2, x1 = cx + sx / 2, z0 = cz - sz / 2, z1 = cz + sz / 2;
+    quad3([x0, ya, z0], [x1, ya, z0], [x1, yb, z0], [x0, yb, z0], col); quad3([x0, ya, z1], [x1, ya, z1], [x1, yb, z1], [x0, yb, z1], col);
+    quad3([x0, ya, z0], [x0, ya, z1], [x0, yb, z1], [x0, yb, z0], col); quad3([x1, ya, z0], [x1, ya, z1], [x1, yb, z1], [x1, yb, z0], col);
+    quad3([x0, yb, z0], [x1, yb, z0], [x1, yb, z1], [x0, yb, z1], ctop || col);
+  };
+  const glassC = new THREE.Color(0x27313b), brickC = new THREE.Color(0x96604a), capC = new THREE.Color(0xd9d4c8), roofShade = new THREE.Color(0xb35a36);
+  const dormer = (px, pz, py, ux, uz, nx, nz, S) => {
+    const hw = 0.65, L = [px - ux * hw, pz - uz * hw], Rr = [px + ux * hw, pz + uz * hw], d = 1.2, yb = py - 0.15, yt = py + 1.5;
+    const Lb = [L[0] - nx * d, L[1] - nz * d], Rb = [Rr[0] - nx * d, Rr[1] - nz * d];
+    quad3([L[0], yb, L[1]], [Rr[0], yb, Rr[1]], [Rr[0], yt, Rr[1]], [L[0], yt, L[1]], S.tc);
+    const gx = nx * 0.03, gz = nz * 0.03, sh = 0.14;
+    quad3([L[0] + ux * sh + gx, py + 0.15, L[1] + uz * sh + gz], [Rr[0] - ux * sh + gx, py + 0.15, Rr[1] - uz * sh + gz], [Rr[0] - ux * sh + gx, yt - 0.2, Rr[1] - uz * sh + gz], [L[0] + ux * sh + gx, yt - 0.2, L[1] + uz * sh + gz], glassC);
+    quad3([L[0], yb, L[1]], [Lb[0], yb, Lb[1]], [Lb[0], yt, Lb[1]], [L[0], yt, L[1]], S.wc); quad3([Rr[0], yb, Rr[1]], [Rb[0], yb, Rb[1]], [Rb[0], yt, Rb[1]], [Rr[0], yt, Rr[1]], S.wc);
+    const C = [px, pz], Cb = [px - nx * d, pz - nz * d], yc = yt + 0.6;
+    tri3([L[0], yt, L[1]], [Rr[0], yt, Rr[1]], [C[0], yc, C[1]], S.tc);
+    quad3([L[0], yt, L[1]], [Lb[0], yt, Lb[1]], [Cb[0], yc, Cb[1]], [C[0], yc, C[1]], roofShade); quad3([Rr[0], yt, Rr[1]], [Rb[0], yt, Rb[1]], [Cb[0], yc, Cb[1]], [C[0], yc, C[1]], roofShade);
   };
   {
     const G = 20, rg = new Map();
@@ -657,43 +723,63 @@ function build(data) {
   let nb = 0;
   for (const b of buildings) {
     try {
-      const p = b.pts;
+      const p = b.pts, fl = Math.max(1, Math.round((b.h - 0.8) / 3.2));
       let hmin = 1e9, hmax = -1e9;
       for (const [x, z] of p) { const q = height(x, z); hmin = Math.min(hmin, q); hmax = Math.max(hmax, q); }
-      const y0 = hmin - 1, top = hmax + b.h, tint = tints[Math.floor(hash(b.id + 1) * tints.length)], rc = roofColor(b);
+      const y0 = hmin - 1, top = hmax + b.h, gTop = Math.min(top, hmin + 4.0);
+      const r1 = hash(b.id + 3), r2 = hash(b.id + 5), gv = Math.floor(hash(b.id + 9) * 3), br = 0.94 + hash(b.id + 11) * 0.1;
+      const si = fl >= 5 ? (r1 < 0.5 ? 6 : 7) : (fl === 4 && r1 < 0.45) ? (r1 < 0.22 ? 6 : 7) : TRAD[Math.floor(r2 * TRAD.length)];
+      const S = STYLES[si], gm = WG[si * 3 + gv], um = WU[si];
       let acc = 0;
       for (let i = 0; i < p.length; i++) {
         const [ax, az] = p[i], [bx, bz] = p[(i + 1) % p.length], L = Math.hypot(bx - ax, bz - az);
         if (L < 0.01) continue;
-        const u0 = acc / 5, u1 = (acc + L) / 5, v0 = (y0 - hmin) / 3.2, v1 = (top - hmin) / 3.2; acc += L;
-        W.p.push(ax, y0, az, bx, y0, bz, bx, top, bz, ax, y0, az, bx, top, bz, ax, top, az);
-        W.u.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
-        for (let k = 0; k < 6; k++) W.c.push(tint.r, tint.g, tint.b);
+        const u0 = acc / 5, u1 = (acc + L) / 5; acc += L;
+        const vg = (gTop - y0) / 5;
+        gm.p.push(ax, y0, az, bx, y0, bz, bx, gTop, bz, ax, y0, az, bx, gTop, bz, ax, gTop, az);
+        gm.u.push(u0, 0, u1, 0, u1, vg, u0, 0, u1, vg, u0, vg);
+        for (let k = 0; k < 6; k++) gm.c.push(br, br, br);
+        if (top > gTop + 0.05) {
+          const vv = (top - gTop) / 3.2;
+          um.p.push(ax, gTop, az, bx, gTop, bz, bx, top, bz, ax, gTop, az, bx, top, bz, ax, top, az);
+          um.u.push(u0, 0, u1, 0, u1, vv, u0, 0, u1, vv, u0, vv);
+          for (let k = 0; k < 6; k++) um.c.push(br, br, br);
+        }
       }
+      const qd = p.length === 4 ? p : obbQuad(p), pitched = !!qd && fl <= 3, rc = roofColor(b, pitched);
       const roofTri = (a, ay, bb, by, c, cy) => { R.p.push(a[0], ay, a[1], bb[0], by, bb[1], c[0], cy, c[1]); R.u.push(a[0] / 2.2, a[1] / 2.2, bb[0] / 2.2, bb[1] / 2.2, c[0] / 2.2, c[1] / 2.2); for (let k = 0; k < 3; k++) R.c.push(rc.r, rc.g, rc.b); };
-      const qd = p.length === 4 ? p : obbQuad(p);
-      if (qd && b.h < (p.length === 4 ? 14 : 11)) {
+      if (pitched) {
         const q = dist(qd[0], qd[1]) < dist(qd[1], qd[2]) ? [qd[1], qd[2], qd[3], qd[0]] : qd;
-        const [A, B, C, D] = q, R1 = [(A[0] + D[0]) / 2, (A[1] + D[1]) / 2], R2 = [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2];
-        const rh = Math.min(2.0, 0.22 * dist(B, C)), ty = top + rh, vt = (top - hmin) / 3.2;
-        roofTri(A, top, B, top, R2, ty); roofTri(A, top, R2, ty, R1, ty);
-        roofTri(D, top, C, top, R2, ty); roofTri(D, top, R2, ty, R1, ty);
-        const gable = (P, Q, T) => {
-          const L = dist(P, Q);
-          W.p.push(P[0], top, P[1], Q[0], top, Q[1], T[0], ty, T[1]); W.u.push(0, vt, L / 5, vt, L / 10, vt + rh / 3.2);
-          for (let k = 0; k < 3; k++) W.c.push(tint.r, tint.g, tint.b);
-        };
-        gable(A, D, R1); gable(B, C, R2);
+        const [A0, B0, C0, D0] = q, la = dist(A0, B0), lw = dist(A0, D0), E = 0.4;
+        const ux = (B0[0] - A0[0]) / la, uz = (B0[1] - A0[1]) / la, vx = (D0[0] - A0[0]) / lw, vz = (D0[1] - A0[1]) / lw;
+        const cxm = (A0[0] + B0[0] + C0[0] + D0[0]) / 4, czm = (A0[1] + B0[1] + C0[1] + D0[1]) / 4;
+        const P = (su, sv) => [cxm + ux * su * (la / 2 + E) + vx * sv * (lw / 2 + E), czm + uz * su * (la / 2 + E) + vz * sv * (lw / 2 + E)];
+        const A = P(-1, -1), B = P(1, -1), C = P(1, 1), D = P(-1, 1), R1 = P(-1, 0), R2 = P(1, 0);
+        const rh = Math.min(2.2, 0.26 * lw), ty = top + rh, ey = top - rh / (lw / 2) * E;
+        roofTri(A, ey, B, ey, R2, ty); roofTri(A, ey, R2, ty, R1, ty); roofTri(D, ey, C, ey, R2, ty); roofTri(D, ey, R2, ty, R1, ty);
+        const gable = (P0, Q0) => { const T0 = [(P0[0] + Q0[0]) / 2, (P0[1] + Q0[1]) / 2], L = dist(P0, Q0); um.p.push(P0[0], top, P0[1], Q0[0], top, Q0[1], T0[0], ty, T0[1]); um.u.push(0, 0, L / 5, 0, L / 10, rh / 3.2); for (let k = 0; k < 3; k++) um.c.push(br, br, br); };
+        gable(A0, D0); gable(B0, C0);
+        if (S.k === 'trad' && fl >= 2 && la > 6) {
+          const nD = la > 12 ? 2 : 1;
+          for (let d = 0; d < nD; d++) for (const side of [-1, 1]) {
+            const su = ((nD === 1 ? 0.5 : 0.28 + 0.44 * d) - 0.5) * la, s = 0.5;
+            const ex = cxm + ux * su + vx * side * lw / 2, ez = czm + uz * su + vz * side * lw / 2;
+            dormer(ex - vx * side * (lw / 2) * s, ez - vz * side * (lw / 2) * s, top + rh * s, ux, uz, vx * side, vz * side, S);
+          }
+        }
+        if (hash(b.id + 13) < 0.6) { const f = 0.18; box(R1[0] + (R2[0] - R1[0]) * f, R1[1] + (R2[1] - R1[1]) * f, 0.7, 0.7, ty - 0.4, ty + 1.3, brickC, capC); }
       } else {
         const cont = p.map(([x, z]) => new THREE.Vector2(x, z));
         for (const t of THREE.ShapeUtils.triangulateShape(cont, [])) roofTri(p[t[0]], top + 0.05, p[t[1]], top + 0.05, p[t[2]], top + 0.05);
+        for (let i = 0; i < p.length; i++) { const [ax, az] = p[i], [bx, bz] = p[(i + 1) % p.length]; quad3([ax, top, az], [bx, top, bz], [bx, top + 0.55, bz], [ax, top + 0.55, az], capC); }
+        if (fl >= 3 && hash(b.id + 17) < 0.6) { let cx = 0, cz = 0; for (const [x, z] of p) { cx += x; cz += z; } cx /= p.length; cz /= p.length; if (inPoly(cx, cz, p)) box(cx, cz, 2.6, 3, top + 0.05, top + 2.5, S.wc, capC); }
       }
-    } catch (err) {}
+    } catch (err) { console.warn('edificio', err); }
     for (let cx = Math.floor(b.minx / CELL); cx <= Math.floor(b.maxx / CELL); cx++)
       for (let cz = Math.floor(b.minz / CELL); cz <= Math.floor(b.maxz / CELL); cz++) {
         const k = cx + ',' + cz; (cells.get(k) || cells.set(k, []).get(k)).push(b);
       }
-    if (++nb % 400 === 0) flush();
+    if (++nb % 1000 === 0) flush();
   }
   flush();
 }
