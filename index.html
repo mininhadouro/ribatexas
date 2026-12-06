@@ -15,9 +15,9 @@
   #speed{position:fixed;right:20px;bottom:18px;font-size:44px;font-weight:700;text-shadow:0 2px 6px #000a}
   #speed small{font-size:16px;font-weight:400}
   #mini{position:fixed;left:16px;bottom:16px;width:180px;height:180px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 10px #0008;background:#2a3340}
-  #help{position:fixed;left:16px;top:14px;font-size:13px;line-height:1.5;text-shadow:0 1px 4px #000c;opacity:.9}
+  #help{display:none;position:fixed;left:16px;top:14px;font-size:13px;line-height:1.5;text-shadow:0 1px 4px #000c;opacity:.9}
   #street{position:fixed;top:14px;right:20px;font-size:18px;font-weight:600;text-shadow:0 1px 4px #000c}
-  #credit{position:fixed;right:8px;top:44px;font-size:11px;opacity:.7;text-shadow:0 1px 3px #000}
+  #credit{display:none;position:fixed;right:8px;top:44px;font-size:11px;opacity:.7;text-shadow:0 1px 3px #000}
 </style>
 <script type="importmap">
 {"imports":{
@@ -35,10 +35,12 @@
 <div id="xhair" style="position:fixed;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;display:none;z-index:6;pointer-events:none;background:linear-gradient(#fff,#fff) center/2px 100% no-repeat,linear-gradient(#fff,#fff) center/100% 2px no-repeat;opacity:.9;filter:drop-shadow(0 0 1px #000)"></div>
 <div id="scope" style="position:fixed;inset:0;display:none;z-index:6;pointer-events:none;background:radial-gradient(circle at center,transparent 0,transparent 38vmin,#000 38.5vmin),linear-gradient(#000,#000) center/1px 100% no-repeat,linear-gradient(#000,#000) center/100% 1px no-repeat"></div>
 <div id="weap" style="position:fixed;right:22px;bottom:90px;font:600 14px system-ui;color:#fff;text-shadow:0 1px 3px #000;z-index:5"></div>
-<div id="stars" style="position:fixed;top:64px;left:50%;transform:translateX(-50%);font:700 30px system-ui;letter-spacing:6px;text-shadow:0 2px 4px #000;z-index:5;pointer-events:none"></div>
+<div id="stars" style="position:fixed;top:14px;left:50%;transform:translateX(-50%);font:700 30px system-ui;letter-spacing:6px;text-shadow:0 2px 4px #000;z-index:5;pointer-events:none"></div>
 <div id="dead" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;font:800 64px system-ui;color:#efe6d6;background:rgba(80,0,0,.45);letter-spacing:4px;z-index:7;pointer-events:none">MORRESTE</div>
 <div id="street"></div>
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★) · F rouba viaturas e tanques · no tanque: clique/E dispara · vinho recupera vida</div>
+<div id="esc" style="position:fixed;left:16px;top:14px;font:600 13px system-ui;color:#fff;opacity:.8;text-shadow:0 1px 4px #000c;z-index:5;pointer-events:none">ESC · menu, controlos e créditos</div>
+<div id="menu" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,12,16,.72);z-index:30;font:14px system-ui;color:#eee"></div>
 <div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0)</div>
 
 <script type="module">
@@ -1841,7 +1843,7 @@ function loadGuns() {
   });
 }
 function setWeapon(i) {
-  weapon = (i + WEAPONS.length) % WEAPONS.length; aiming = false;
+  weapon = (i + WEAPONS.length) % WEAPONS.length; aiming = false; if (weapon > 0) { camYaw = 0; camPitch = 0; }
   WEAPONS.forEach(w => { if (w.holder) w.holder.visible = false; });
   if (weapon > 0 && onFoot && !document.pointerLockElement) { try { renderer.domElement.requestPointerLock(); } catch (e) {} }
 }
@@ -1940,13 +1942,16 @@ addEventListener('wheel', e => { if (onFoot) setWeapon(weapon + (e.deltaY > 0 ? 
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousedown', e => {
   if (e.target.tagName !== 'CANVAS') return;
-  if (onFoot && weapon > 0 && !document.pointerLockElement) { try { renderer.domElement.requestPointerLock(); } catch (er) {} }
+  if (!document.pointerLockElement && !menuOpen) { try { const p = renderer.domElement.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (er) {} }
   if (e.button === 0) { if (weapon === 0) punch(); else if (onFoot) firing = true; }
   if (e.button === 2 && onFoot && weapon > 0) aiming = true;
 });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) aiming = false; });
 addEventListener('mousemove', e => {
-  if (!document.pointerLockElement || !onFoot) return;
+  if (menuOpen) return;
+  const drag = !document.pointerLockElement && (e.buttons & 2);
+  if (!document.pointerLockElement && !drag) return;
+  if (!onFoot || weapon === 0) { camYaw -= e.movementX * 0.003; camPitch = Math.max(-0.25, Math.min(1.1, camPitch + e.movementY * 0.003)); camIdle = 0; return; }
   const k = aiming && WEAPONS[weapon].scope ? 0.18 : aiming ? 0.6 : 1;
   car.h -= e.movementX * 0.0025 * k; aimPitch = Math.max(-0.6, Math.min(0.7, aimPitch - e.movementY * 0.0022 * k));
 });
@@ -1965,9 +1970,46 @@ function findStart() {
 
 // ---------- controlos ----------
 const keys = {};
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyR') { Object.assign(car, startPose, { v: 0 }); if (onFoot) { dropBox(); onFoot = false; parked = null; pedMesh.visible = false; } } if (e.code === 'KeyF' && !e.repeat) { if (onFoot) enterCar(); else exitCar(); } if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
+addEventListener('keydown', e => { if (menuOpen) return; keys[e.code] = true; if (e.code === 'KeyR' && !e.repeat) reloadWeapon(); if (e.code === 'KeyF' && !e.repeat) { if (onFoot) enterCar(); else exitCar(); } if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
 addEventListener('keyup', e => { keys[e.code] = false; });
 const down = (...c) => c.some(k => keys[k]);
+// ---------- menu (ESC) ----------
+let menuOpen = false, menuT = 0;
+function resetCar() { Object.assign(car, startPose, { v: 0 }); if (onFoot) { dropBox(); onFoot = false; parked = null; pedMesh.visible = false; } }
+function reloadWeapon() { const w = WEAPONS[weapon]; if (weapon > 0 && reloadT[weapon] <= 0 && ammo[weapon] < w.mag) reloadT[weapon] = w.reload; }
+function buildMenu() {
+  const row = (k, t) => '<tr><td style="padding:3px 14px 3px 0;color:#ffd27a;white-space:nowrap;font-weight:600">' + k + '</td><td style="padding:3px 0">' + t + '</td></tr>';
+  const sec = t => '<tr><td colspan="2" style="padding:12px 0 4px;font:700 13px system-ui;letter-spacing:1px;color:#9fb6c8;text-transform:uppercase">' + t + '</td></tr>';
+  const btn = (id, t) => '<button data-m="' + id + '" style="font:600 15px system-ui;padding:10px 18px;border-radius:9px;border:0;cursor:pointer;background:' + (id === 'go' ? '#f2e6cf;color:#332' : '#2d3540;color:#eee') + '">' + t + '</button>';
+  const credit = ($('credit').innerHTML || '').split(' · ').map(x => '<div style="padding:2px 0">' + x + '</div>').join('');
+  $('menu').innerHTML = '<div style="background:#161b22;border-radius:14px;padding:22px 28px;max-width:640px;width:92vw;max-height:88vh;overflow:auto;box-shadow:0 10px 40px #000a">'
+    + '<div style="font:800 26px system-ui;letter-spacing:2px;margin-bottom:6px">RIBATEXAS · PAUSA</div>'
+    + '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 4px">' + btn('go', 'Continuar') + btn('car', 'Repor carro') + btn('char', 'Mudar personagem') + '</div>'
+    + '<table style="border-collapse:collapse;width:100%">'
+    + sec('Condução') + row('W / ↑', 'acelerar') + row('S / ↓', 'travar e marcha atrás') + row('A D / ← →', 'virar') + row('Espaço', 'travão de mão') + row('F', 'sair do carro, entrar ou roubar outro (carros, viaturas da polícia, tanques)')
+    + sec('A pé') + row('W A S D', 'andar') + row('Shift', 'correr') + row('1 2 3 4 / roda', 'punhos, pistola, rifle de assalto, sniper') + row('Clique esquerdo', 'disparar (com punhos: soco, também Q)') + row('Botão direito', 'apontar (com a sniper abre a mira)') + row('R', 'recarregar a arma')
+    + sec('Tanque') + row('Clique / E', 'disparar o canhão')
+    + sec('Câmara') + row('Rato', 'clica no jogo e move o rato para rodar a câmara (ou arrasta com o botão direito); com arma na mão, o rato aponta')
+    + sec('Outros') + row('P', 'mudar de personagem') + row('ESC', 'abrir e fechar este menu')
+    + sec('Regras') + row('★', 'matar atrai a polícia; a partir de 4 estrelas chegam militares e tanques') + row('Vinho', 'copo +15% vida, garrafa +50%, bag in box enche a vida')
+    + sec('Créditos') + '<tr><td colspan="2" style="font-size:12px;opacity:.8">' + credit + '</td></tr>'
+    + '</table></div>';
+  $('menu').querySelectorAll('button').forEach(b => b.onclick = () => { const m = b.dataset.m; if (m === 'car') resetCar(); if (m === 'char' && PT.F) setChar(charChoice === 'f' ? 'm' : 'f'); closeMenu(); });
+}
+function openMenu() {
+  if (menuOpen || $('load').style.display !== 'none') return;
+  menuOpen = true; menuT = performance.now(); firing = false; aiming = false; for (const k in keys) keys[k] = false;
+  buildMenu(); $('menu').style.display = 'flex';
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+function closeMenu() {
+  menuOpen = false; menuT = performance.now(); $('menu').style.display = 'none'; for (const k in keys) keys[k] = false;
+  try { const p = renderer.domElement.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !menuOpen && performance.now() - menuT > 400) openMenu(); });
+addEventListener('keydown', e => { if (e.code !== 'Escape' || performance.now() - menuT < 400) return; if (menuOpen) closeMenu(); else openMenu(); });
+addEventListener('blur', () => openMenu());
+window.__menu = { openMenu, closeMenu, get open() { return menuOpen; } };
 
 function nearestStreet(x, z) {
   let best = '', bd = 25;
@@ -2012,16 +2054,20 @@ function step(dt) {
 }
 
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3();
-let camH = 0, streetT = 0;
+let camH = 0, streetT = 0, camYaw = 0, camPitch = 0, camIdle = 0;
 function updateCamera(dt, first) {
   if (onFoot && weapon > 0 && !topCam && player.dead <= 0) { aimCamera(dt); return; }
   camH += (((car.h - camH + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 3.5);
   if (first) camH = car.h;
-  const tk = !onFoot && player.veh === 'tank', back = onFoot ? 3.6 : tk ? 11 : 6 + Math.abs(car.v) * 0.09;
-  const tx = car.x - Math.sin(camH) * back, tz = car.z - Math.cos(camH) * back;
-  if (first) camPos.set(tx, car.y + (onFoot ? 2.3 : 2.8), tz); else camPos.lerp(new THREE.Vector3(tx, car.y + (onFoot ? 2.3 : tk ? 5.6 : 2.8 + Math.abs(car.v) * 0.02), tz), Math.min(1, dt * 6));
+  const tk = !onFoot && player.veh === 'tank', back0 = onFoot ? 3.6 : tk ? 11 : 6 + Math.abs(car.v) * 0.09;
+  camIdle += dt; if (camIdle > 2.5 && Math.abs(car.v) > 2) { const f = Math.max(0, 1 - dt * 1.5); camYaw *= f; camPitch *= f; }
+  const ch = camH + camYaw, back = back0 * Math.cos(camPitch), up = back0 * Math.sin(camPitch);
+  const tx = car.x - Math.sin(ch) * back, tz = car.z - Math.cos(ch) * back;
+  const ty = Math.max(height(tx, tz) + 0.6, car.y + up + (onFoot ? 2.3 : tk ? 5.6 : 2.8 + Math.abs(car.v) * 0.02));
+  if (first) camPos.set(tx, ty, tz); else camPos.lerp(new THREE.Vector3(tx, ty, tz), Math.min(1, dt * 8));
   camera.position.copy(camPos);
-  camLook.set(car.x + Math.sin(car.h) * (tk ? 10 : 4), car.y + (onFoot ? 1.3 : tk ? 2.2 : 1.2), car.z + Math.cos(car.h) * (tk ? 10 : 4));
+  const la = (tk ? 10 : 4) * Math.max(0, 1 - Math.abs(camYaw) / 0.6);
+  camLook.set(car.x + Math.sin(ch) * la, car.y + (onFoot ? 1.3 : tk ? 2.2 : 1.2), car.z + Math.cos(ch) * la);
   camera.lookAt(camLook);
   if (topCam) { camera.position.set(car.x, car.y + topCam, car.z + 0.01); camera.lookAt(car.x, car.y, car.z); }
 }
@@ -2044,6 +2090,7 @@ function updateCamera(dt, first) {
     let last = performance.now();
     renderer.setAnimationLoop(now => {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      if (menuOpen) { renderer.render(scene, camera); return; }
       if (player.dead > 0) { player.dead -= dt; car.v *= 0.9; if (player.dead <= 0) respawnPlayer(); } else step(dt);
       for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPickups, stepPlayerModel, hud]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
       { const gy = height(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, height(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
