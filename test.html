@@ -1948,7 +1948,9 @@ addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 0) firing = false; if (e.button === 2) aiming = false; });
 addEventListener('mousemove', e => {
-  if (!document.pointerLockElement || menuOpen) return;
+  if (menuOpen) return;
+  const drag = !document.pointerLockElement && (e.buttons & 2);
+  if (!document.pointerLockElement && !drag) return;
   if (!onFoot || weapon === 0) { camYaw -= e.movementX * 0.003; camPitch = Math.max(-0.25, Math.min(1.1, camPitch + e.movementY * 0.003)); camIdle = 0; return; }
   const k = aiming && WEAPONS[weapon].scope ? 0.18 : aiming ? 0.6 : 1;
   car.h -= e.movementX * 0.0025 * k; aimPitch = Math.max(-0.6, Math.min(0.7, aimPitch - e.movementY * 0.0022 * k));
@@ -1987,7 +1989,7 @@ function buildMenu() {
     + sec('Condução') + row('W / ↑', 'acelerar') + row('S / ↓', 'travar e marcha atrás') + row('A D / ← →', 'virar') + row('Espaço', 'travão de mão') + row('F', 'sair do carro, entrar ou roubar outro (carros, viaturas da polícia, tanques)')
     + sec('A pé') + row('W A S D', 'andar') + row('Shift', 'correr') + row('1 2 3 4 / roda', 'punhos, pistola, rifle de assalto, sniper') + row('Clique esquerdo', 'disparar (com punhos: soco, também Q)') + row('Botão direito', 'apontar (com a sniper abre a mira)') + row('R', 'recarregar a arma')
     + sec('Tanque') + row('Clique / E', 'disparar o canhão')
-    + sec('Câmara') + row('Rato', 'clica no jogo e move o rato para rodar a câmara; com arma na mão, o rato aponta')
+    + sec('Câmara') + row('Rato', 'clica no jogo e move o rato para rodar a câmara (ou arrasta com o botão direito); com arma na mão, o rato aponta')
     + sec('Outros') + row('P', 'mudar de personagem') + row('ESC', 'abrir e fechar este menu')
     + sec('Regras') + row('★', 'matar atrai a polícia; a partir de 4 estrelas chegam militares e tanques') + row('Vinho', 'copo +15% vida, garrafa +50%, bag in box enche a vida')
     + sec('Créditos') + '<tr><td colspan="2" style="font-size:12px;opacity:.8">' + credit + '</td></tr>'
