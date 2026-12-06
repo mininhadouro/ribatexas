@@ -1651,7 +1651,7 @@ function stepWanted(dt) {
     for (const p of peds) if (p.cop && !p.gone && p.state !== 'dead' && Math.hypot(p.x - car.x, p.z - car.z) < 45 && los(p.x, p.z, car.x, car.z)) { seen = true; break; }
     if (!seen) for (const c of pcars.concat(tanks)) if (c.on && Math.hypot(c.x - car.x, c.z - car.z) < 55) { seen = true; break; }
     if (seen) wanted.idle = 0; else wanted.idle += dt;
-    if (wanted.idle > 10) wanted.heat = Math.max(0, wanted.heat - dt * 0.25);
+    if (wanted.idle > 20) wanted.heat = Math.max(0, wanted.heat - dt * 0.15);
   }
   if (!RG && ends.length) buildRG();
   wanted.flowT = (wanted.flowT || 0) - dt; if (RG && wanted.stars > 0 && wanted.flowT <= 0) { wanted.flowT = 1; updateFlow(); }
@@ -1671,7 +1671,7 @@ function stepWanted(dt) {
   if (liveCars.length > W[1]) { const c = far(liveCars); if (Math.hypot(c.x - car.x, c.z - car.z) > 50) retireVeh(c); }
 }
 function starsHud() {
-  const blink = wanted.heat > 0 && wanted.idle > 10 && Math.floor(performance.now() / 300) % 2;
+  const blink = wanted.heat > 0 && wanted.idle > 20 && Math.floor(performance.now() / 300) % 2;
   const key = wanted.stars + ':' + (blink ? 1 : 0); if (key === wanted.shown) return; wanted.shown = key;
   let h = ''; for (let i = 0; i < 5; i++) h += '<span style="color:' + (i < wanted.stars && !(blink && i === wanted.stars - 1) ? '#ffd23a' : 'rgba(255,255,255,.28)') + '">★</span>';
   $('stars').innerHTML = h;
