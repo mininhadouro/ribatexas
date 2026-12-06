@@ -130,14 +130,23 @@ addEventListener('resize', resize); resize();
 const farGround = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 8, HALF * 8), new THREE.MeshLambertMaterial({ color: 0x8aa062 }));
 farGround.rotation.x = -Math.PI / 2; farGround.position.y = -80; scene.add(farGround);
 const groundMat = new THREE.MeshLambertMaterial({ color: 0x8aa062 });
+let orthoPix = null;
 function loadOrtho() {
-  const w = Math.min(4096, renderer.capabilities.maxTextureSize);
-  const h = Math.round(w * (2 * DLAT * KZ) / (2 * DLON * KX));
-  const url = 'https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&SRS=EPSG:4326&BBOX=' + [BBOX[1], BBOX[0], BBOX[3], BBOX[2]].join(',') + '&WIDTH=' + w + '&HEIGHT=' + h + '&FORMAT=image/jpeg';
-  new THREE.TextureLoader().setCrossOrigin('anonymous').load(url, t => {
-    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    groundMat.map = t; groundMat.color.setScalar(1.4); groundMat.needsUpdate = true;
-  }, undefined, () => console.warn('ortofoto indisponivel'));
+  return new Promise(resolve => {
+    const w = Math.min(4096, renderer.capabilities.maxTextureSize);
+    const h = Math.round(w * (2 * DLAT * KZ) / (2 * DLON * KX));
+    const url = 'https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&SRS=EPSG:4326&BBOX=' + [BBOX[1], BBOX[0], BBOX[3], BBOX[2]].join(',') + '&WIDTH=' + w + '&HEIGHT=' + h + '&FORMAT=image/jpeg';
+    new THREE.TextureLoader().setCrossOrigin('anonymous').load(url, t => {
+      t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      groundMat.map = t; groundMat.color.setScalar(1.4); groundMat.needsUpdate = true;
+      try {
+        const sw = 1024, sh = Math.round(sw * h / w), cv = document.createElement('canvas'); cv.width = sw; cv.height = sh;
+        const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(t.image, 0, 0, sw, sh);
+        orthoPix = { w: sw, h: sh, d: g.getImageData(0, 0, sw, sh).data };
+      } catch (err) { console.warn('amostragem ortofoto', err); }
+      resolve();
+    }, undefined, () => { console.warn('ortofoto indisponivel'); resolve(); });
+  });
 }
 
 // ---------- construir mundo ----------
@@ -186,7 +195,7 @@ function build(data) {
       roads.push({ pts, w: ROAD_W[t.highway] || 6, name: t.name || '', rank: ROAD_RANK[t.highway] ?? 0 });
     } else if (t.building && pts.length >= 4) {
       let h = parseFloat(t.height);
-      if (!(h > 0)) { const lv = parseFloat(t['building:levels']); h = lv > 0 ? lv * 3.2 + 1 : 5 + hash(el.id) * 6; }
+      if (!(h > 0)) { const lv = parseFloat(t['building:levels']); h = lv > 0 ? lv * 3.2 + 0.8 : (1 + Math.floor(hash(el.id) * 3)) * 3.2 + 0.8; }
       const p = pts.slice(0, -1);
       let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
       for (const [x, z] of p) { minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); }
@@ -230,32 +239,90 @@ function build(data) {
     scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: colors[rank], polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
   });
 
-  // edifícios (fundidos em blocos)
-  const palette = [0xe9e1d3, 0xd9cdb8, 0xf1ece0, 0xc9b79c, 0xe0d2c0, 0xd6b8a0, 0xcfd4d6];
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  let batch = [];
-  const flush = () => { if (!batch.length) return; scene.add(new THREE.Mesh(mergeGeometries(batch, false), mat)); batch = []; };
+  // edifícios: paredes com janelas, telhados (inclinados nos rectangulares) com a cor da ortofoto
+  const facade = (() => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128; const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
+    g.fillStyle = 'rgba(0,0,0,0.10)'; g.fillRect(0, 120, 128, 8);
+    g.fillStyle = '#4a5663'; g.fillRect(40, 26, 48, 66);
+    g.fillStyle = '#9fb4c4'; g.fillRect(44, 30, 18, 58); g.fillRect(66, 30, 18, 58);
+    g.fillStyle = '#e8e2d6'; g.fillRect(34, 92, 60, 6);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  })();
+  const wallMat = new THREE.MeshLambertMaterial({ map: facade, vertexColors: true, side: THREE.DoubleSide });
+  const roofMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const tints = [0xf4efe6, 0xf0e6d2, 0xe9dcc3, 0xf2d9c4, 0xe8e4dc, 0xf6e8b8, 0xdfeaf0].map(c => new THREE.Color(c));
+  const terracotta = [0xb8553b, 0xa84b34, 0xc2634a, 0x9c4a38].map(c => new THREE.Color(c));
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const roofColor = b => {
+    const def = terracotta[Math.floor(hash(b.id + 7) * terracotta.length)];
+    if (!orthoPix) return def;
+    let cx = 0, cz = 0; for (const [x, z] of b.pts) { cx += x; cz += z; } cx /= b.pts.length; cz /= b.pts.length;
+    const samples = [[cx, cz]]; for (const [x, z] of b.pts) samples.push([(cx + x) / 2, (cz + z) / 2]);
+    let r = 0, g = 0, bl = 0, n = 0;
+    for (const [x, z] of samples) {
+      const px = Math.floor((x + XM) / (2 * XM) * orthoPix.w), py = Math.floor((z + ZM) / (2 * ZM) * orthoPix.h);
+      if (px < 0 || py < 0 || px >= orthoPix.w || py >= orthoPix.h) continue;
+      const i = (py * orthoPix.w + px) * 4; r += orthoPix.d[i]; g += orthoPix.d[i + 1]; bl += orthoPix.d[i + 2]; n++;
+    }
+    if (!n) return def;
+    const c = new THREE.Color().setRGB(r / n / 255, g / n / 255, bl / n / 255, THREE.SRGBColorSpace);
+    if (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.05) return def;
+    return c.multiplyScalar(1.25);
+  };
+  let W = { p: [], u: [], c: [] }, R = { p: [], c: [] };
+  const flush = () => {
+    if (W.p.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(W.p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(W.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(W.c, 3));
+      g.computeVertexNormals(); scene.add(new THREE.Mesh(g, wallMat));
+    }
+    if (R.p.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(R.p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(R.c, 3));
+      g.computeVertexNormals(); scene.add(new THREE.Mesh(g, roofMat));
+    }
+    W = { p: [], u: [], c: [] }; R = { p: [], c: [] };
+  };
+  let nb = 0;
   for (const b of buildings) {
     try {
-      const shape = new THREE.Shape(b.pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+      const p = b.pts;
       let hmin = 1e9, hmax = -1e9;
-      for (const [x, z] of b.pts) { const q = height(x, z); hmin = Math.min(hmin, q); hmax = Math.max(hmax, q); }
-      const g = new THREE.ExtrudeGeometry(shape, { depth: b.h + (hmax - hmin) + 1, bevelEnabled: false });
-      g.rotateX(-Math.PI / 2);
-      g.translate(0, hmin - 1, 0);
-      g.deleteAttribute('uv');
-      const c = new THREE.Color(palette[Math.floor(hash(b.id + 1) * palette.length)]);
-      const cnt = g.attributes.position.count, col = new Float32Array(cnt * 3);
-      for (let i = 0; i < cnt; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      batch.push(g);
-      if (batch.length >= 400) flush();
-    } catch (e) {}
-    // grelha de colisão
+      for (const [x, z] of p) { const q = height(x, z); hmin = Math.min(hmin, q); hmax = Math.max(hmax, q); }
+      const y0 = hmin - 1, top = hmax + b.h, tint = tints[Math.floor(hash(b.id + 1) * tints.length)], rc = roofColor(b);
+      let acc = 0;
+      for (let i = 0; i < p.length; i++) {
+        const [ax, az] = p[i], [bx, bz] = p[(i + 1) % p.length], L = Math.hypot(bx - ax, bz - az);
+        if (L < 0.01) continue;
+        const u0 = acc / 5, u1 = (acc + L) / 5, v0 = (y0 - hmin) / 3.2, v1 = (top - hmin) / 3.2; acc += L;
+        W.p.push(ax, y0, az, bx, y0, bz, bx, top, bz, ax, y0, az, bx, top, bz, ax, top, az);
+        W.u.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+        for (let k = 0; k < 6; k++) W.c.push(tint.r, tint.g, tint.b);
+      }
+      const roofTri = (a, ay, bb, by, c, cy) => { R.p.push(a[0], ay, a[1], bb[0], by, bb[1], c[0], cy, c[1]); for (let k = 0; k < 3; k++) R.c.push(rc.r, rc.g, rc.b); };
+      if (p.length === 4 && b.h < 14) {
+        const q = dist(p[0], p[1]) < dist(p[1], p[2]) ? [p[1], p[2], p[3], p[0]] : p;
+        const [A, B, C, D] = q, R1 = [(A[0] + D[0]) / 2, (A[1] + D[1]) / 2], R2 = [(B[0] + C[0]) / 2, (B[1] + C[1]) / 2];
+        const rh = Math.min(2.6, 0.3 * dist(B, C)), ty = top + rh, vt = (top - hmin) / 3.2;
+        roofTri(A, top, B, top, R2, ty); roofTri(A, top, R2, ty, R1, ty);
+        roofTri(D, top, C, top, R2, ty); roofTri(D, top, R2, ty, R1, ty);
+        const gable = (P, Q, T) => {
+          const L = dist(P, Q);
+          W.p.push(P[0], top, P[1], Q[0], top, Q[1], T[0], ty, T[1]); W.u.push(0, vt, L / 5, vt, L / 10, vt + rh / 3.2);
+          for (let k = 0; k < 3; k++) W.c.push(tint.r, tint.g, tint.b);
+        };
+        gable(A, D, R1); gable(B, C, R2);
+      } else {
+        const cont = p.map(([x, z]) => new THREE.Vector2(x, z));
+        for (const t of THREE.ShapeUtils.triangulateShape(cont, [])) roofTri(p[t[0]], top + 0.05, p[t[1]], top + 0.05, p[t[2]], top + 0.05);
+      }
+    } catch (err) {}
     for (let cx = Math.floor(b.minx / CELL); cx <= Math.floor(b.maxx / CELL); cx++)
       for (let cz = Math.floor(b.minz / CELL); cz <= Math.floor(b.maxz / CELL); cz++) {
         const k = cx + ',' + cz; (cells.get(k) || cells.set(k, []).get(k)).push(b);
       }
+    if (++nb % 400 === 0) flush();
   }
   flush();
 }
@@ -378,9 +445,9 @@ let camH = 0, streetT = 0;
 function updateCamera(dt, first) {
   camH += (((car.h - camH + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 3.5);
   if (first) camH = car.h;
-  const back = 9 + Math.abs(car.v) * 0.12;
+  const back = 6 + Math.abs(car.v) * 0.09;
   const tx = car.x - Math.sin(camH) * back, tz = car.z - Math.cos(camH) * back;
-  if (first) camPos.set(tx, car.y + 4.5, tz); else camPos.lerp(new THREE.Vector3(tx, car.y + 4.5 + Math.abs(car.v) * 0.03, tz), Math.min(1, dt * 6));
+  if (first) camPos.set(tx, car.y + 2.8, tz); else camPos.lerp(new THREE.Vector3(tx, car.y + 2.8 + Math.abs(car.v) * 0.02, tz), Math.min(1, dt * 6));
   camera.position.copy(camPos);
   camLook.set(car.x + Math.sin(car.h) * 4, car.y + 1.2, car.z + Math.cos(car.h) * 4);
   camera.lookAt(camLook);
@@ -389,8 +456,7 @@ function updateCamera(dt, first) {
 // ---------- arranque ----------
 (async () => {
   try {
-    loadOrtho();
-    const [data] = await Promise.all([loadData(), loadDEM().catch(err => console.warn('sem relevo', err))]);
+    const [data] = await Promise.all([loadData(), loadDEM().catch(err => console.warn('sem relevo', err)), loadOrtho()]);
     setMsg('A construir a vila…');
     await new Promise(r => setTimeout(r, 30));
     buildTerrain(); build(data);
