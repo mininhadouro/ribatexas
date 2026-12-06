@@ -208,7 +208,48 @@ function applyDetail(mat, strength, grade) {
 }
 const groundMat = new THREE.MeshLambertMaterial({ color: 0x8aa062 });
 applyDetail(groundMat, 0.9);
-let orthoPix = null;
+let orthoPix = null, hiPix = null;
+function loadOrthoHi() {
+  const N = 2, TW = 2048, TH = Math.round(TW * ZM / XM), W = TW * N, H = TH * N;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true });
+  return Promise.all([...Array(N * N)].map((_, k) => new Promise(res => {
+    const i = k % N, j = Math.floor(k / N), lon0 = BBOX[1] + (BBOX[3] - BBOX[1]) * i / N, lon1 = BBOX[1] + (BBOX[3] - BBOX[1]) * (i + 1) / N;
+    const lat1 = BBOX[2] - (BBOX[2] - BBOX[0]) * j / N, lat0 = BBOX[2] - (BBOX[2] - BBOX[0]) * (j + 1) / N;
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { g.drawImage(im, i * TW, j * TH, TW, TH); res(); }; im.onerror = res;
+    im.src = 'https://cartografia.dgterritorio.gov.pt/wms/ortos2018?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2018-RGB&STYLES=&SRS=EPSG:4326&BBOX=' + [lon0, lat0, lon1, lat1].join(',') + '&WIDTH=' + TW + '&HEIGHT=' + TH + '&FORMAT=image/jpeg';
+  }))).then(() => { try { hiPix = { w: W, h: H, d: g.getImageData(0, 0, W, H).data }; } catch (e) { console.warn('ortofoto hi', e); } });
+}
+// telhados vermelhos na ortofoto que não estão em nenhum dado (casas em falta)
+function detectRoofs(polys, roads) {
+  if (!hiPix) return [];
+  const { w, h, d } = hiPix, mpp = 2 * XM / w, T = (x, z) => [(x + XM) / (2 * XM) * w, (z + ZM) / (2 * ZM) * h];
+  const oc = document.createElement('canvas'); oc.width = w; oc.height = h; const g = oc.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = g.strokeStyle = '#000'; g.lineJoin = g.lineCap = 'round'; g.lineWidth = 2.5 / mpp;
+  for (const p of polys) { g.beginPath(); p.forEach((q, i) => { const [x, y] = T(q[0], q[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.fill(); g.stroke(); }
+  for (const r of roads) { g.lineWidth = (r.w + 1) / mpp; g.beginPath(); r.pts.forEach((q, i) => { const [x, y] = T(q[0], q[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
+  const occ = g.getImageData(0, 0, w, h).data, cls = new Uint8Array(w * h);
+  for (let i = 0, p = 0; i < w * h; i++, p += 4) { if (occ[p + 3] > 40) continue; const r = d[p], gg = d[p + 1], b = d[p + 2]; if (r > 120 && r - gg > 40 && r - b > 60) cls[i] = 1; }
+  const c2 = new Uint8Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (!cls[i]) continue; let n = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) n += cls[i + a * w + b]; if (n >= 6) c2[i] = 1; }
+  const lab = new Uint8Array(w * h), st = new Int32Array(w * h), out = [];
+  for (let s0 = 0; s0 < w * h; s0++) {
+    if (!c2[s0] || lab[s0]) continue;
+    let sp = 0; st[sp++] = s0; lab[s0] = 1; const px = [];
+    while (sp) { const i = st[--sp]; px.push(i); const x = i % w, y = (i - x) / w;
+      if (x > 0 && !lab[i - 1] && c2[i - 1]) { lab[i - 1] = 1; st[sp++] = i - 1; } if (x < w - 1 && !lab[i + 1] && c2[i + 1]) { lab[i + 1] = 1; st[sp++] = i + 1; }
+      if (y > 0 && !lab[i - w] && c2[i - w]) { lab[i - w] = 1; st[sp++] = i - w; } if (y < h - 1 && !lab[i + w] && c2[i + w]) { lab[i + w] = 1; st[sp++] = i + w; } }
+    const am = px.length * mpp * mpp; if (am < 28 || am > 6000) continue;
+    let best = null; const stp = Math.max(1, Math.floor(px.length / 600));
+    for (let k = 0; k < 18; k++) { const an = k * Math.PI / 36, ux = Math.cos(an), uy = Math.sin(an); let mu = 1e9, Mu = -1e9, mv = 1e9, Mv = -1e9;
+      for (let q = 0; q < px.length; q += stp) { const i = px[q], x = i % w, y = (i - x) / w, u = x * ux + y * uy, v = -x * uy + y * ux; if (u < mu) mu = u; if (u > Mu) Mu = u; if (v < mv) mv = v; if (v > Mv) Mv = v; }
+      const ar = (Mu - mu + 1) * (Mv - mv + 1); if (!best || ar < best.ar) best = { ar, ux, uy, mu, Mu, mv, Mv }; }
+    const a1 = best.Mu - best.mu + 1, a2 = best.Mv - best.mv + 1;
+    if (px.length / best.ar < 0.5 || Math.max(a1, a2) / Math.min(a1, a2) > 8 || Math.min(a1, a2) * mpp < 3.5) continue;
+    const { ux, uy, mu, Mu, mv, Mv } = best;
+    out.push([[mu, mv], [Mu + 1, mv], [Mu + 1, Mv + 1], [mu, Mv + 1]].map(([u, v]) => { const x = u * ux - v * uy, y = u * uy + v * ux; return [x / w * 2 * XM - XM, y / h * 2 * ZM - ZM]; }));
+  }
+  return out;
+}
 function loadOrtho() {
   return new Promise(resolve => {
     const w = Math.min(2048, renderer.capabilities.maxTextureSize);
@@ -690,14 +731,14 @@ function build(data) {
   };
   const roofColor = (b, pitched) => {
     const def = terracotta[Math.floor(hash(b.id + 7) * terracotta.length)];
-    if (!orthoPix) return def;
+    const OP = hiPix || orthoPix; if (!OP) return def;
     let cx = 0, cz = 0; for (const [x, z] of b.pts) { cx += x; cz += z; } cx /= b.pts.length; cz /= b.pts.length;
     const samples = [[cx, cz]]; for (const [x, z] of b.pts) samples.push([(cx + x) / 2, (cz + z) / 2]);
     let r = 0, g = 0, bl = 0, n = 0;
     for (const [x, z] of samples) {
-      const px = Math.floor((x + XM) / (2 * XM) * orthoPix.w), py = Math.floor((z + ZM) / (2 * ZM) * orthoPix.h);
-      if (px < 0 || py < 0 || px >= orthoPix.w || py >= orthoPix.h) continue;
-      const i = (py * orthoPix.w + px) * 4; r += orthoPix.d[i]; g += orthoPix.d[i + 1]; bl += orthoPix.d[i + 2]; n++;
+      const px = Math.floor((x + XM) / (2 * XM) * OP.w), py = Math.floor((z + ZM) / (2 * ZM) * OP.h);
+      if (px < 0 || py < 0 || px >= OP.w || py >= OP.h) continue;
+      const i = (py * OP.w + px) * 4; r += OP.d[i]; g += OP.d[i + 1]; bl += OP.d[i + 2]; n++;
     }
     if (!n) return def;
     const c = new THREE.Color().setRGB(r / n / 255, g / n / 255, bl / n / 255, THREE.SRGBColorSpace);
@@ -740,17 +781,17 @@ function build(data) {
   };
   // ---- dividir manchas em lotes e estimar alturas pela cor do telhado na ortofoto ----
   {
-    const oS = (x, z) => { if (!orthoPix) return null; const px = Math.floor((x + XM) / (2 * XM) * orthoPix.w), py = Math.floor((z + ZM) / (2 * ZM) * orthoPix.h); if (px < 0 || py < 0 || px >= orthoPix.w || py >= orthoPix.h) return null; const i = (py * orthoPix.w + px) * 4; return orthoPix.d.subarray(i, i + 3); };
+    const OP = hiPix || orthoPix, oS = (x, z) => { if (!OP) return null; const px = Math.floor((x + XM) / (2 * XM) * OP.w), py = Math.floor((z + ZM) / (2 * ZM) * OP.h); if (px < 0 || py < 0 || px >= OP.w || py >= OP.h) return null; const i = (py * OP.w + px) * 4; return OP.d.subarray(i, i + 3); };
     const bbox = p => { let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [x, z] of p) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); } return [a, b, c, d]; };
     const area = p => { let a = 0; for (let i = 0; i < p.length; i++) { const [x0, z0] = p[i], [x1, z1] = p[(i + 1) % p.length]; a += x0 * z1 - x1 * z0; } return Math.abs(a) / 2; };
     const roofStat = p => {
-      const [a, b, c, d] = bbox(p); let n = 0, red = 0, light = 0; const st = Math.max(1, Math.sqrt((b - a) * (d - c)) / 14);
+      const [a, b, c, d] = bbox(p); let n = 0, red = 0, light = 0, veg = 0; const st = Math.max(1, Math.sqrt((b - a) * (d - c)) / 14);
       for (let x = a + st / 2; x < b; x += st) for (let z = c + st / 2; z < d; z += st) {
         if (!inPoly(x, z, p)) continue; const q = oS(x, z); if (!q) continue; n++;
         const r = q[0], g = q[1], bl = q[2];
-        if (r > g * 1.1 && r > bl * 1.2 && r > 70) red++; else if ((r + g + bl) / 3 > 145 && Math.max(r, g, bl) - Math.min(r, g, bl) < 40) light++;
+        if (g > r + 4 && g > bl + 8) veg++; if (r > g * 1.1 && r > bl * 1.2 && r > 70) red++; else if ((r + g + bl) / 3 > 145 && Math.max(r, g, bl) - Math.min(r, g, bl) < 40) light++;
       }
-      return n ? { red: red / n, light: light / n } : { red: 0.5, light: 0 };
+      return n ? { red: red / n, light: light / n, veg: veg / n } : { red: 0.5, light: 0, veg: 0 };
     };
     const obb = p => {
       let best = null;
@@ -766,9 +807,12 @@ function build(data) {
     };
     const clip = (p, nx, nz, c) => { const out = []; for (let i = 0; i < p.length; i++) { const A = p[i], B = p[(i + 1) % p.length], da = A[0] * nx + A[1] * nz - c, db = B[0] * nx + B[1] * nz - c; if (da <= 0) out.push(A); if ((da < 0) !== (db < 0) && da !== db) { const t = da / (da - db); out.push([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]); } } return out; };
     const mk = (id, p, fl, flat, hh) => { const [minx, maxx, minz, maxz] = bbox(p); return { id, pts: p, h: hh || fl * 3.2 + 0.8, flat, minx, maxx, minz, maxz }; };
-    const out = [], cnt = { casa: 0, terraco: 0, bloco: 0, armazem: 0, tag: 0 };
+    const det = detectRoofs(buildings.map(b => b.pts), roads);
+    det.forEach((p, k) => { const [minx, maxx, minz, maxz] = bbox(p); buildings.push({ id: 8e9 + k, pts: p, h: 0, tagged: false, bc: 'yes', minx, maxx, minz, maxz }); });
+    const out = [], cnt = { casa: 0, terraco: 0, bloco: 0, armazem: 0, tag: 0, detetados: det.length, verdes: 0 };
     for (const b of buildings) {
       const p = b.pts, A = area(p), rs = roofStat(p), o = obb(p), r = hash(b.id + 1);
+      if (b.id >= 9e9 && rs.veg > 0.45) { cnt.verdes++; continue; }
       const LL = o ? o.Mu - o.mu : 0, SS = o ? o.Mv - o.mv : 0;
       if (b.tagged) { out.push(mk(b.id, p, 0, b.h > 11 || rs.red < 0.3, b.h)); cnt.tag++; continue; }
       if (/^(garage|garages|shed|carport|roof|hut|cabin|kiosk|greenhouse|barn|stable|service|outbuilding)$/.test(b.bc) || A < 25) { out.push(mk(b.id, p, 1, rs.red < 0.35)); cnt.casa++; continue; }
@@ -1093,7 +1137,7 @@ function updateCamera(dt, first) {
 // ---------- arranque ----------
 (async () => {
   try {
-    const [data, ovt] = await Promise.all([loadData(), loadOverture().catch(err => { console.warn('overture', err); return []; }), loadDEM().catch(err => console.warn('sem relevo', err)), loadOrtho()]);
+    const [data, ovt] = await Promise.all([loadData(), loadOverture().catch(err => { console.warn('overture', err); return []; }), loadDEM().catch(err => console.warn('sem relevo', err)), loadOrtho(), loadOrthoHi().catch(() => {})]);
     setMsg('A construir a vila…');
     await new Promise(r => setTimeout(r, 30));
     if (ovt && ovt.length) data.elements = data.elements.concat(ovt);
