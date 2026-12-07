@@ -965,7 +965,8 @@ function stamp(ax, az, bx, bz, o0, o1, off) {
     if (i < 0 || j < 0 || i >= SG.w || j >= SG.h) continue; const k = j * SG.w + i; if (SG.a[k] < v) SG.a[k] = v;
   }
 }
-function gY(x, z) { const i = Math.floor(x + XM), j = Math.floor(z + ZM); const o = i >= 0 && j >= 0 && i < SG.w && j < SG.h ? SG.a[j * SG.w + i] : 0; return height(x, z) + o / 100; }
+function sgAt(i, j) { return i >= 0 && j >= 0 && i < SG.w && j < SG.h ? SG.a[j * SG.w + i] : 0; }
+function gY(x, z) { const fx = x + XM - 0.5, fz = z + ZM - 0.5, i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j; const o = (sgAt(i, j) * (1 - u) + sgAt(i + 1, j) * u) * (1 - w) + (sgAt(i, j + 1) * (1 - u) + sgAt(i + 1, j + 1) * u) * w; return height(x, z) + o / 100; }
 // passeios: do lancil até à fachada mais próxima (até 11 m), como nas ruas do Cartaxo
 const swSegs = [];
 function swWidth(x, z, qx, qz, hw) {
@@ -2258,7 +2259,7 @@ function updateCamera(dt, first) {
       if (menuOpen) { renderer.render(scene, camera); return; }
       if (player.dead > 0) { player.dead -= dt; car.v *= 0.9; if (player.dead <= 0) respawnPlayer(); } else step(dt);
       for (const f of [stepTraffic, stepPeds, stepWanted, stepPCars, stepTanks, stepPickups, stepPlayerModel, hud, stepAudio]) { try { f(dt); } catch (e) { reportErr(f.name, e); } }
-      { const gy = gY(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = gy; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, gY(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
+      { const gy0 = gY(car.x, car.z), sx = Math.sin(car.h) * 2, sz = Math.cos(car.h) * 2; car.y = Math.abs(gy0 - car.y) > 1.5 ? gy0 : car.y + (gy0 - car.y) * Math.min(1, dt * (onFoot ? 16 : 9)); const gy = car.y; car.pitch += (-Math.atan2(height(car.x + sx, car.z + sz) - height(car.x - sx, car.z - sz), 4) - car.pitch) * Math.min(1, dt * 10); carMesh.rotation.order = 'YXZ'; if (onFoot && parked) { carMesh.position.set(parked.x, gY(parked.x, parked.z) + 0.05, parked.z); carMesh.rotation.set(parked.pitch, parked.h, 0); pedMesh.position.set(car.x, gy, car.z); pedMesh.rotation.y = car.h; } else { carMesh.position.set(car.x, gy + 0.05, car.z); carMesh.rotation.set(car.pitch, car.h, 0); } }
       updateCamera(dt, false); try { stepWeapons(dt); } catch (e) { reportErr('stepWeapons', e); }
       updateTiles(dt);
       $('speed').firstChild.textContent = Math.round(Math.abs(car.v) * 3.6) + ' ';
