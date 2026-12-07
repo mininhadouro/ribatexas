@@ -41,7 +41,7 @@
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★) · F rouba viaturas e tanques · no tanque: clique/E dispara · vinho recupera vida</div>
 <div id="esc" style="position:fixed;left:16px;top:14px;font:600 13px system-ui;color:#fff;opacity:.8;text-shadow:0 1px 4px #000c;z-index:5;pointer-events:none">ESC · menu, controlos e créditos</div>
 <div id="menu" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,12,16,.72);z-index:30;font:14px system-ui;color:#eee"></div>
-<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0) · Viatura da polícia: LSPD Police Interceptor (modelo SketchUp)</div>
+<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0) · Viatura da polícia: LSPD Police Interceptor (modelo SketchUp) · Trânsito: Mercedes-Benz CLK500 (C209), Kia SUV e carro desportivo (modelos Sketchfab)</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -171,7 +171,29 @@ async function loadOverture() {
 // ---------- modelos de carros (Kenney Car Kit, CC0) ----------
 const CAR_BASE = 'https://cdn.jsdelivr.net/gh/kidscancode/3d_car_sphere@cabc5c0019e68913012fc41d7b2ded6dcef3be31/assets/kenney_car_kit/';
 const CAR_S = 1.65, carCache = new Map();
+const CUSTOM_CARS = { clk: 'car_clk.json', kia: 'car_kia.json', gt: 'car_gt.json' };
+async function loadJsonCar(url) {
+  const j = await (await fetch(url)).json(), b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), col = new THREE.Color();
+  const body = [], paint = [];
+  for (const g of j.g) {
+    const v16 = new Int16Array(b64(g.v).buffer), pos = new Float32Array(v16.length);
+    for (let i = 0; i < pos.length; i += 3) { pos[i] = -v16[i] * j.s / CAR_S; pos[i + 1] = v16[i + 1] * j.s / CAR_S; pos[i + 2] = -v16[i + 2] * j.s / CAR_S; }
+    const ib = b64(g.i).buffer, geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(g.w === 4 ? new Uint32Array(ib) : new Uint16Array(ib), 1));
+    const n = geo.toNonIndexed();
+    if (g.k === 'p') { paint.push(n); continue; }
+    let hx = parseInt(g.c, 16); if (hx < 0x0a0a0a) hx = 0x141414; col.setHex(hx);
+    const cs = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < cs.length; i += 3) { cs[i] = col.r; cs[i + 1] = col.g; cs[i + 2] = col.b; }
+    n.setAttribute('color', new THREE.BufferAttribute(cs, 3)); body.push(n);
+  }
+  const grp = new THREE.Group(), merge = arr => { const tot = arr.reduce((a, g) => a + g.attributes.position.count, 0), out = new THREE.BufferGeometry(), keys = Object.keys(arr[0].attributes);
+    for (const k of keys) { const it = arr[0].attributes[k].itemSize, buf = new Float32Array(tot * it); let o = 0; for (const g of arr) { buf.set(g.attributes[k].array, o); o += g.attributes[k].array.length; } out.setAttribute(k, new THREE.BufferAttribute(buf, it)); }
+    out.computeVertexNormals(); return out; };
+  if (body.length) { const m = new THREE.Mesh(merge(body), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); m.material.name = 'body'; grp.add(m); }
+  if (paint.length) { const m = new THREE.Mesh(merge(paint), new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })); m.material.name = 'paint'; grp.add(m); }
+  return grp;
+}
 function loadCar(name) {
+  if (!carCache.has(name) && CUSTOM_CARS[name]) carCache.set(name, loadJsonCar(CUSTOM_CARS[name]));
   if (!carCache.has(name)) carCache.set(name, new Promise((res, rej) => new GLTFLoader().load(CAR_BASE + name + '.glb', g => { g.scene.traverse(o => { if (o.isMesh && o.material && 'metalness' in o.material) { o.material.metalness = 0; o.material.roughness = 0.85; } }); res(g.scene); }, undefined, rej)));
   return carCache.get(name);
 }
@@ -180,8 +202,8 @@ function carInstance(src, paint) {
   if (paint != null) m.traverse(o => { if (o.isMesh && /^paint/.test(o.material.name)) { o.material = o.material.clone(); o.material.color.setHex(paint); } });
   g.add(m); return g;
 }
-const CAR_COLORS = [0xd9d9d9, 0x1f2933, 0x8d949c, 0xb23a3a, 0x2f4f7a, 0xf1f1f1, 0x5b6b3a, 0x9a7b4f, 0x7a1f1f, 0xc9a227];
-const CAR_MODELS = ['sedan', 'hatchbackSports', 'suv', 'van', 'taxi', 'suvLuxury', 'sedanSports'];
+const CAR_COLORS = [0xd9d9d9, 0x1f2933, 0x8d949c, 0xb23a3a, 0x2f4f7a, 0xf1f1f1, 0x5b6b3a, 0x9a7b4f, 0x7a1f1f, 0xc9a227, 0x1d5fa8, 0xe07b1a, 0x2e8b57, 0x6a2c91, 0x101010];
+const CAR_MODELS = ['clk', 'kia', 'gt'];
 const npcs = []; let ends = [];
 
 // ---------- cena ----------
@@ -1238,7 +1260,7 @@ function buildTraffic() {
   const dense = r => densify(r.pts, 4);
   ends = cand.map(r => { const p = dense(r); return { r, p, a: p[0], b: p[p.length - 1] }; });
   const N = 80;
-  Promise.all(['sedan', 'hatchbackSports', 'suv', 'van', 'taxi', 'suvLuxury'].map(loadCar)).then(srcs => {
+  Promise.all(CAR_MODELS.map(loadCar)).then(srcs => {
     for (let k = 0; k < N; k++) {
       const e = ends[Math.floor(hash(k * 13.7 + 1) * ends.length)], p = e.p;
       if (p.length < 2) continue;
