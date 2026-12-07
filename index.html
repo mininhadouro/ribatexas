@@ -41,11 +41,11 @@
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★) · F rouba viaturas e tanques · no tanque: clique/E dispara · vinho recupera vida</div>
 <div id="esc" style="position:fixed;left:16px;top:14px;font:600 13px system-ui;color:#fff;opacity:.8;text-shadow:0 1px 4px #000c;z-index:5;pointer-events:none">ESC · menu, controlos e créditos</div>
 <div id="menu" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,12,16,.72);z-index:30;font:14px system-ui;color:#eee"></div>
-<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0) · Viatura da polícia: LSPD Police Interceptor (modelo SketchUp) · Trânsito: Mercedes-Benz CLK500 (C209), Kia SUV e carro desportivo (modelos Sketchfab)</div>
+<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: Panther II (modelo Sketchfab) · Viatura da polícia: LSPD Police Interceptor (modelo SketchUp) · Trânsito: Mercedes-Benz CLK500 (C209), Kia SUV e carro desportivo (modelos Sketchfab)</div>
 
 <script type="module">
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -179,15 +179,13 @@ async function loadJsonCar(url) {
     const v16 = new Int16Array(b64(g.v).buffer), pos = new Float32Array(v16.length);
     for (let i = 0; i < pos.length; i += 3) { pos[i] = -v16[i] * j.s / CAR_S; pos[i + 1] = v16[i + 1] * j.s / CAR_S; pos[i + 2] = -v16[i + 2] * j.s / CAR_S; }
     const ib = b64(g.i).buffer, geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(g.w === 4 ? new Uint32Array(ib) : new Uint16Array(ib), 1));
-    const n = geo.toNonIndexed();
+    const n = geo;
     if (g.k === 'p') { paint.push(n); continue; }
     let hx = parseInt(g.c, 16); if (hx < 0x0a0a0a) hx = 0x141414; col.setHex(hx);
     const cs = new Float32Array(n.attributes.position.count * 3); for (let i = 0; i < cs.length; i += 3) { cs[i] = col.r; cs[i + 1] = col.g; cs[i + 2] = col.b; }
     n.setAttribute('color', new THREE.BufferAttribute(cs, 3)); body.push(n);
   }
-  const grp = new THREE.Group(), merge = arr => { const tot = arr.reduce((a, g) => a + g.attributes.position.count, 0), out = new THREE.BufferGeometry(), keys = Object.keys(arr[0].attributes);
-    for (const k of keys) { const it = arr[0].attributes[k].itemSize, buf = new Float32Array(tot * it); let o = 0; for (const g of arr) { buf.set(g.attributes[k].array, o); o += g.attributes[k].array.length; } out.setAttribute(k, new THREE.BufferAttribute(buf, it)); }
-    out.computeVertexNormals(); return out; };
+  const grp = new THREE.Group(), merge = arr => toCreasedNormals(mergeGeometries(arr.map(g => { if (g.index && g.index.array instanceof Uint16Array) g.setIndex(new THREE.BufferAttribute(new Uint32Array(g.index.array), 1)); return g; })), 0.6);
   if (body.length) { const m = new THREE.Mesh(merge(body), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })); m.material.name = 'body'; grp.add(m); }
   if (paint.length) { const m = new THREE.Mesh(merge(paint), new THREE.MeshLambertMaterial({ color: 0xffffff, side: THREE.DoubleSide })); m.material.name = 'paint'; grp.add(m); }
   return grp;
@@ -1176,7 +1174,7 @@ const carMesh = new THREE.Group();
   const wm = new THREE.MeshLambertMaterial({ color: 0x111111 });
   for (const [x, z] of [[-1, 1.3], [1, 1.3], [-1, -1.3], [1, -1.3]]) { const w = new THREE.Mesh(wg, wm); w.position.set(x, 0.38, z); carMesh.add(w); }
   scene.add(carMesh);
-  loadCar('sedanSports').then(src => { const m = carInstance(src, 0xc9302c); carMesh.clear(); carMesh.add(m); }).catch(err => console.warn('modelo do jogador', err));
+  loadCar('clk').then(src => { const m = carInstance(src, 0xc9302c); carMesh.clear(); carMesh.add(m); }).catch(err => console.warn('modelo do jogador', err));
 }
 const car = { x: 0, z: 0, h: 0, v: 0, steer: 0, y: 0, pitch: 0 };
 // ---------- a pé / roubar carros ----------
@@ -1639,8 +1637,21 @@ async function buildPolice() {
   try {
     const mkGeo = m => { const pos = new Float32Array(m.v.length); for (let i = 0; i < pos.length; i++) pos[i] = m.v[i] / 1000; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(m.i); const n = g.toNonIndexed(); n.computeVertexNormals(); return n; };
     const bodyCols = [0x56603a, 0x1c1c18, 0x2a2a2a], gunCols = [0x4f5a34, 0x111111, 0x353f26];
+    let pz = null;
+    try {
+      const j = await (await fetch('tank_panther.json')).json(), b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)); pz = { pv: j.pv, h: [], t: [] };
+      for (const g of j.g) {
+        const v16 = new Int16Array(b64(g.v).buffer), pos = new Float32Array(v16.length); for (let i = 0; i < pos.length; i++) pos[i] = v16[i] * j.s;
+        const ib = b64(g.i).buffer, geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(g.w === 4 ? new Uint32Array(ib) : new Uint16Array(ib), 1));
+        const n = geo.toNonIndexed(); n.computeVertexNormals(); (g.k === 't' ? pz.t : pz.h).push(new THREE.Mesh(n, new THREE.MeshLambertMaterial({ color: parseInt(g.c, 16) })));
+      }
+    } catch (e) { console.warn('panther', e); pz = null; }
     makeTank = () => {
       const grp = new THREE.Group(), inner = new THREE.Group(), hull = new THREE.Group(), turret = new THREE.Group();
+      if (pz) {
+        pz.h.forEach(m => hull.add(m.clone())); pz.t.forEach(m => turret.add(m.clone())); turret.position.set(pz.pv[0], pz.pv[1], pz.pv[2]); grp.add(hull, turret);
+        grp.visible = false; scene.add(grp); tanks.push({ mesh: grp, turret, on: false, x: 0, z: 0, h: 0, v: 0, stuck: 0, hitT: 0, fireT: 3, ty: 0 }); return;
+      }
       TANK.b.forEach((m, i) => hull.add(new THREE.Mesh(mkGeo(m), new THREE.MeshLambertMaterial({ color: bodyCols[i] }))));
       TANK.g.forEach((m, i) => turret.add(new THREE.Mesh(mkGeo(m), new THREE.MeshLambertMaterial({ color: gunCols[i] }))));
       inner.add(hull, turret); inner.rotation.y = Math.PI; inner.scale.set(11.5, 12.5, 14); grp.add(inner);
@@ -1705,7 +1716,7 @@ function stepTanks(dt) {
     c.ty += Math.max(-1.3 * dt, Math.min(1.3 * dt, dh)); c.turret.rotation.y = c.ty;
     if (c.fireT <= 0 && d < 120 && player.dead <= 0 && Math.abs(dh) < 0.12 && los(c.x, c.z, car.x, car.z)) {
       c.fireT = 6 + Math.random() * 2;
-      const a = c.h + c.ty, mz = new THREE.Vector3(c.x + Math.sin(a) * 3.2, gY(c.x, c.z) + 2.7, c.z + Math.cos(a) * 3.2), end = new THREE.Vector3(car.x, car.y + (onFoot ? 1.2 : 1.0), car.z);
+      const a = c.h + c.ty, mz = new THREE.Vector3(c.x + Math.sin(a) * 5.4, gY(c.x, c.z) + 2.55, c.z + Math.cos(a) * 5.4), end = new THREE.Vector3(car.x, car.y + (onFoot ? 1.2 : 1.0), car.z);
       let hit = Math.random() < (onFoot ? 0.5 : (Math.abs(car.v) > 20 ? 0.3 : 0.55));
       if (!hit) end.add(new THREE.Vector3((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14));
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mz, end]), tracerMat); scene.add(line); fx.push({ o: line, t: 0.12 });
@@ -1832,7 +1843,7 @@ function fireCannon() {
     if (!hit) for (const n of npcs) if (Math.hypot(n.x - ex, n.z - ez) < 2.5) { hit = true; break; }
     if (hit) break;
   }
-  const gy = height(ex, ez), mz = new THREE.Vector3(car.x + fx * 3.4, car.y + 2.7, car.z + fz * 3.4), end = new THREE.Vector3(ex, gy + 1, ez);
+  const gy = height(ex, ez), mz = new THREE.Vector3(car.x + fx * 5.4, car.y + 2.55, car.z + fz * 5.4), end = new THREE.Vector3(ex, gy + 1, ez);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([mz, end]), tracerMat); scene.add(line); fxList().push({ o: line, t: 0.12 });
   const fl = new THREE.Mesh(flashGeo, flashMat); fl.position.copy(end); fl.scale.setScalar(14); scene.add(fl); fxList().push({ o: fl, t: 0.35 });
   bang(0.5); blast(ex, ez, true, true);
