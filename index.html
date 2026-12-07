@@ -41,7 +41,7 @@
 <div id="help">W/↑ acelerar · S/↓ travar/marcha atrás · A D/← → virar · Espaço travão de mão · F sair/entrar no carro (ou roubar um) · Shift correr · 1-4 punhos/pistola/rifle/sniper · clique disparar/soco · botão direito apontar · P mudar personagem · R repor carro · matar atrai a polícia (★) · F rouba viaturas e tanques · no tanque: clique/E dispara · vinho recupera vida</div>
 <div id="esc" style="position:fixed;left:16px;top:14px;font:600 13px system-ui;color:#fff;opacity:.8;text-shadow:0 1px 4px #000c;z-index:5;pointer-events:none">ESC · menu, controlos e créditos</div>
 <div id="menu" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(10,12,16,.72);z-index:30;font:14px system-ui;color:#eee"></div>
-<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0)</div>
+<div id="credit">© contribuidores do OpenStreetMap (ODbL) · Ortofotomapa © DGT (CC BY 4.0) · Relevo: AWS Terrain Tiles · Edifícios: Overture Maps · Texturas: Poly Haven (CC0) · Carros: Kenney (CC0) · Personagens e armas: Quaternius (CC0) · Tanque: pixelmannen (CC0) · Viatura da polícia: LSPD Police Interceptor (modelo SketchUp)</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -1589,13 +1589,26 @@ function roadSpawn(c, minD, maxD) {
   Object.assign(c, { on: true, x, z, h: Math.atan2(nx[0] - x, nx[1] - z), v: 0, stuck: 0, dropT: 3, hitT: 0, fireT: 3, node: i, dropped: 0 }); c.mesh.visible = true; return true;
 }
 function retireVeh(c) { c.on = false; c.mesh.visible = false; }
+async function loadLSPD() {
+  const j = await (await fetch('police_lspd.json')).json(), grp = new THREE.Group(), b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  for (const g of j.g) {
+    const v16 = new Int16Array(b64(g.v).buffer), pos = new Float32Array(v16.length); for (let i = 0; i < pos.length; i++) pos[i] = v16[i] * j.s;
+    const ib = b64(g.i).buffer, geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(g.w === 4 ? new Uint32Array(ib) : new Uint16Array(ib), 1));
+    const n = geo.toNonIndexed(); n.computeVertexNormals(); let col = parseInt(g.c, 16); if (col === 0) col = 0x121212;
+    grp.add(new THREE.Mesh(n, new THREE.MeshLambertMaterial({ color: col })));
+  }
+  return grp;
+}
 async function buildPolice() {
   try {
-    const src = await loadCar('police');
+    let lspd = null; try { lspd = await loadLSPD(); } catch (e) { console.warn('lspd', e); }
+    const src = lspd ? null : await loadCar('police');
     makePCar = () => {
-      const g = carInstance(src, null), grp = new THREE.Group(); grp.add(g);
-      const mk = col => new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.32), new THREE.MeshBasicMaterial({ color: col }));
-      const l1 = mk(0xff2020), l2 = mk(0x2060ff); l1.position.set(-0.28, 1.62, 0); l2.position.set(0.28, 1.62, 0); grp.add(l1, l2);
+      const g = lspd ? lspd.clone() : carInstance(src, null), grp = new THREE.Group(); grp.add(g);
+      const mk = col => new THREE.Mesh(lspd ? new THREE.BoxGeometry(0.32, 0.09, 0.2) : new THREE.BoxGeometry(0.5, 0.14, 0.32), new THREE.MeshBasicMaterial({ color: col }));
+      const l1 = mk(0xff2020), l2 = mk(0x2060ff);
+      if (lspd) { l1.position.set(-0.2, 1.53, -0.19); l2.position.set(0.2, 1.53, -0.19); } else { l1.position.set(-0.28, 1.62, 0); l2.position.set(0.28, 1.62, 0); }
+      grp.add(l1, l2);
       grp.visible = false; scene.add(grp); pcars.push({ mesh: grp, l1, l2, on: false, x: 0, z: 0, h: 0, v: 0, stuck: 0, dropT: 0, hitT: 0 });
     };
     for (let k = 0; k < 4; k++) makePCar();
